@@ -82,8 +82,28 @@ def single_shot_env(env: dict[str, str], tool: str, mirror_url: str) -> dict[str
     return child
 
 
+def expected_vcpkg_sha256(baseline: dict, tool_platform: str | None) -> str | None:
+    asset = baseline.get("frozen_assets", {}).get("vcpkg-tool", {})
+    by_platform = asset.get("platform_sha256", {})
+    if isinstance(by_platform, dict) and tool_platform in by_platform:
+        return by_platform[tool_platform]
+    # Unix CI bootstraps vcpkg from the checked-out vcpkg repository, so the
+    # tool binary is built locally rather than being the frozen Windows
+    # release asset. The frozen version string still pins that bootstrap.
+    if tool_platform in ("linux", "darwin"):
+        return None
+    return asset.get("sha256")
+
+
+def tool_platform_of(path: Path | None) -> str:
+    if path is not None and path.suffix.lower() == ".exe":
+        return "windows"
+    return "windows" if os.name == "nt" else sys.platform
+
+
 def check_baseline(baseline: dict, vcpkg_version: str | None,
-                   vcpkg_sha256: str | None) -> list[str]:
+                   vcpkg_sha256: str | None,
+                   tool_platform: str | None = None) -> list[str]:
     errors: list[str] = []
     if baseline.get("schema_version") != 1:
         errors.append("baseline schema_version must be 1")
@@ -96,7 +116,9 @@ def check_baseline(baseline: dict, vcpkg_version: str | None,
         errors.append("vcpkg-tool frozen sha256 must be 64 lowercase hex chars")
     if not asset.get("version"):
         errors.append("vcpkg-tool frozen version missing")
-    if vcpkg_sha256 is not None and vcpkg_sha256 != asset.get("sha256"):
+    expected_sha = expected_vcpkg_sha256(baseline, tool_platform)
+    if (vcpkg_sha256 is not None and expected_sha is not None and
+            vcpkg_sha256 != expected_sha):
         errors.append("vcpkg-tool checksum drifted from frozen baseline")
     if vcpkg_version is not None and vcpkg_version != asset.get("version"):
         errors.append("vcpkg-tool version drifted from frozen baseline")
@@ -160,8 +182,12 @@ def self_test() -> int:
             "sha256": "a" * 64,
         }},
     }
-    assert not check_baseline(baseline, "2026-11-30-abc", "a" * 64), "allow baseline must pass"
-    allows = 0
+    baseline["frozen_assets"]["vcpkg-tool"]["platform_sha256"] = {"windows": "a" * 64}
+    assert not check_baseline(baseline, "2026-11-30-abc", "a" * 64, "windows"), \
+        "allow frozen Windows baseline must pass"
+    assert not check_baseline(baseline, "2026-11-30-abc", "b" * 64, "linux"), \
+        "allow bootstrapped Unix baseline must pass"
+    allows = 2
     assert not find_credentials("https://official.example/simple"), "clean URL must pass"
     allows += 1
     assert redact_url("https://u:p@official.example/simple?token=xyz") == \
@@ -184,8 +210,9 @@ def self_test() -> int:
         lambda: find_credentials("https://mirror.example/simple?_authToken=abc123"),
         lambda: find_credentials("Authorization: Bearer secret-token"),
         lambda: single_shot_env({}, "pip", "https://user:pass@mirror.example/simple"),
-        lambda: check_baseline(baseline, "2026-11-30-abc", "b" * 64),
+        lambda: check_baseline(baseline, "2026-11-30-abc", "b" * 64, "windows"),
         lambda: check_baseline(baseline, "2026-12-01-def", "a" * 64),
+        lambda: check_baseline(baseline, "2026-12-01-def", "b" * 64, "linux"),
         lambda: check_baseline({**baseline, "approved_hosts": {}}, None, None),
     ]
     for fn in forbids:
@@ -230,7 +257,8 @@ def main() -> int:
             candidates.append(Path(found))
         tool_path = next((p for p in candidates if p.is_file()), None)
     version, sha = probe_vcpkg_tool(tool_path)
-    errors = check_baseline(baseline, version, sha)
+    tool_platform = tool_platform_of(tool_path)
+    errors = check_baseline(baseline, version, sha, tool_platform)
 
     diagnostics = diagnose_environment(os.environ, baseline)
     for item in diagnostics:
@@ -246,9 +274,16 @@ def main() -> int:
         "baseline_file": str(baseline_path.relative_to(repo)).replace("\\", "/"),
         "vcpkg_tool": {
             "checked": version is not None and sha is not None,
+            "platform": tool_platform,
             "version": version,
             "sha256": sha,
-            "note": "tool unavailable; checksum not claimed" if version is None else "hash and version match frozen baseline",
+            "sha256_policy": ("frozen_checksum"
+                              if expected_vcpkg_sha256(baseline, tool_platform) is not None
+                              else "version_pinned_bootstrap"),
+            "note": ("tool unavailable; checksum not claimed" if version is None
+                     else "hash and version match frozen baseline"
+                     if expected_vcpkg_sha256(baseline, tool_platform) is not None
+                     else "locally bootstrapped tool; version matches frozen baseline"),
         },
         "single_shot_config": "env-only child process override; no user or global config files modified",
         "diagnostics": diagnostics,

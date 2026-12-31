@@ -11,7 +11,10 @@
     "vcpkg-tool": {
       "version": "2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed",
       "sha256": "7c4019759e715731e068fe689b91e3c95c0dd2d3e64da80300c0e90cc3ca565b",
-      "location_hint": "vcpkg/vcpkg.exe"
+      "location_hint": "vcpkg/vcpkg.exe",
+      "platform_sha256": {
+        "windows": "7c4019759e715731e068fe689b91e3c95c0dd2d3e64da80300c0e90cc3ca565b"
+      }
     }
   }
 }

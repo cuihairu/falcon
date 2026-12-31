@@ -21,6 +21,7 @@
 #  include <cerrno>
 #  include <csignal>
 #  include <fcntl.h>
+#  include <signal.h>
 #  include <sys/types.h>
 #  include <sys/wait.h>
 #  include <unistd.h>
@@ -159,7 +160,22 @@ bool native_read(NativeHandle h, char* buf, std::size_t max_bytes,
     out_bytes = static_cast<std::size_t>(n);
     return true;
 }
+// POSIX terminates the process with SIGPIPE when writing to a pipe whose
+// reader has exited; ignore it so native_write can report EPIPE and the host
+// can handle a crashed provider instead of dying with a signal.
+void ignore_sigpipe_once() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        struct sigaction action {};
+        action.sa_handler = SIG_IGN;
+        sigemptyset(&action.sa_mask);
+        action.sa_flags = 0;
+        ::sigaction(SIGPIPE, &action, nullptr);
+    });
+}
+
 bool native_write(NativeHandle h, const char* buf, std::size_t bytes) {
+    ignore_sigpipe_once();
     std::size_t written = 0;
     while (written < bytes) {
         const ssize_t n = ::write(h, buf + written, bytes - written);
@@ -561,6 +577,7 @@ void ProviderIpcHost::Impl::kill_and_cleanup() {
 #else
         if (child_pid > 0) {
             const std::string frame = encode_ipc_frame(1u, kIpcShutdown, 0u, "");
+            ignore_sigpipe_once();
             (void)::write(pipe_to_child, frame.data(), frame.size());
             bool exited = false;
             for (int i = 0; i < 50; ++i) {

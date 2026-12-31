@@ -48,7 +48,7 @@ def parse_sdk_objects(ninja_text: str) -> dict[str, list[str]]:
             continue
         lib, deps = m.group(1), m.group(2).split(" || ", 1)[0]
         objects = [normalize(tok) for tok in deps.split() if tok.endswith(".obj")]
-        result[Path(lib).name] = objects
+        result[Path(normalize(lib)).name] = objects
     return result
 
 
@@ -121,13 +121,26 @@ build lib\falcon_download.lib: CXX_STATIC_LIBRARY_LINKER__falcon_download_Releas
 build lib\falcon_protocols.lib: CXX_STATIC_LIBRARY_LINKER__falcon_protocols_Release libs\protocols\plugins\http\CMakeFiles\falcon_plugin_http.dir\http_handler.cpp.obj libs\protocols\CMakeFiles\falcon_protocols.dir\src\builtin_protocol_handlers.cpp.obj
 build lib\falcon_core.lib: CXX_STATIC_LIBRARY_LINKER__falcon_core_Release libs\core\CMakeFiles\falcon_core.dir\src\download_engine.cpp.obj
 """
+SELF_TEST_POSIX_NINJA = r"""
+build lib/falcon_download.lib: CXX_STATIC_LIBRARY_LINKER__falcon_download_Release libs/download/CMakeFiles/falcon_download.dir/src/download.cpp.obj
+build lib/falcon_protocols.lib: CXX_STATIC_LIBRARY_LINKER__falcon_protocols_Release libs/protocols/plugins/http/CMakeFiles/falcon_plugin_http.dir/http_handler.cpp.obj libs/protocols/CMakeFiles/falcon_protocols.dir/src/builtin_protocol_handlers.cpp.obj
+build lib/falcon_core.lib: CXX_STATIC_LIBRARY_LINKER__falcon_core_Release libs/core/CMakeFiles/falcon_core.dir/src/download_engine.cpp.obj
+"""
 SELF_TEST_GOOD_LINK = ("LINK_LIBRARIES = falcon_download.lib falcon_protocols.lib "
                        "falcon_core.lib falcon_scheduler.lib libcurl.lib libssl.lib")
 
 
 def self_test() -> int:
-    if check_ninja(SELF_TEST_GOOD_NINJA) or check_link_command(SELF_TEST_GOOD_LINK):
+    allow_fixtures = (
+        ("windows ninja", check_ninja(SELF_TEST_GOOD_NINJA)),
+        ("posix ninja", check_ninja(SELF_TEST_POSIX_NINJA)),
+        ("link", check_link_command(SELF_TEST_GOOD_LINK)),
+    )
+    allow_errors = [f"{name}: {errs}" for name, errs in allow_fixtures if errs]
+    if allow_errors:
         print("SDK-003 selftest allow failed", file=sys.stderr)
+        for err in allow_errors:
+            print(f"  {err}", file=sys.stderr)
         return 1
     bad_ninja = {
         "ftp object": SELF_TEST_GOOD_NINJA.replace(
@@ -155,8 +168,9 @@ def self_test() -> int:
             print(f"SDK-003 selftest forbid '{name}' not detected", file=sys.stderr)
             errors += 1
     if not errors:
-        print("SDK-003 checker self-test: allow 2/2, forbid %d/%d" %
-              (len(bad_ninja) + len(bad_link), len(bad_ninja) + len(bad_link)))
+        print("SDK-003 checker self-test: allow %d/%d, forbid %d/%d" %
+              (len(allow_fixtures), len(allow_fixtures),
+               len(bad_ninja) + len(bad_link), len(bad_ninja) + len(bad_link)))
     return errors
 
 

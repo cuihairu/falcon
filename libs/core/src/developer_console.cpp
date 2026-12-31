@@ -219,6 +219,10 @@ bool DeveloperConsole::append_event(const std::string& kind,
 
 void DeveloperConsole::load_journal() {
     const auto path = std::filesystem::path(state_dir_) / "developer-console.journal";
+    // On POSIX an ifstream can open a directory successfully and then throw
+    // from underflow while reading it; only regular files hold journal data.
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) return;
     std::ifstream in(path, std::ios::binary);
     if (!in) return;
     std::string content((std::istreambuf_iterator<char>(in)),
