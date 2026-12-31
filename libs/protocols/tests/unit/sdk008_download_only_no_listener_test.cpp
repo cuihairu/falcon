@@ -12,8 +12,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -35,10 +37,14 @@ namespace {
 using falcon::testscripts::FakeResponse;
 using falcon::testscripts::ScriptedHttpServer;
 
-int listening_sockets_for_current_pid() {
 #ifdef _WIN32
+using ListeningEndpoints = std::set<std::string>;
+
+// Compare listening endpoints rather than raw row counts: Windows can report
+// duplicate or transient listener rows for the same PID under parallel load.
+ListeningEndpoints listening_endpoints_for_current_pid() {
     const DWORD pid = GetCurrentProcessId();
-    int count = 0;
+    ListeningEndpoints endpoints;
     DWORD size = 0;
     if (GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET,
                             TCP_TABLE_OWNER_PID_LISTENER, 0) == ERROR_INSUFFICIENT_BUFFER) {
@@ -49,7 +55,10 @@ int listening_sockets_for_current_pid() {
             for (DWORD i = 0; i < table->dwNumEntries; ++i) {
                 if (table->table[i].dwOwningPid == pid &&
                     table->table[i].dwState == MIB_TCP_STATE_LISTEN) {
-                    ++count;
+                    std::ostringstream name;
+                    name << "v4:" << table->table[i].dwLocalAddr << ":"
+                         << ntohs(static_cast<u_short>(table->table[i].dwLocalPort));
+                    endpoints.insert(name.str());
                 }
             }
         }
@@ -64,13 +73,20 @@ int listening_sockets_for_current_pid() {
             for (DWORD i = 0; i < table->dwNumEntries; ++i) {
                 if (table->table[i].dwOwningPid == pid &&
                     table->table[i].dwState == MIB_TCP_STATE_LISTEN) {
-                    ++count;
+                    std::ostringstream name;
+                    name << "v6:" << ntohs(static_cast<u_short>(table->table[i].dwLocalPort));
+                    for (unsigned int j = 0; j < 16; ++j) {
+                        name << ':' << static_cast<unsigned int>(table->table[i].ucLocalAddr[j]);
+                    }
+                    endpoints.insert(name.str());
                 }
             }
         }
     }
-    return count;
+    return endpoints;
+}
 #else
+int listening_sockets_for_current_pid() {
     std::vector<std::string> inodes;
     if (DIR* dir = opendir("/proc/self/fd")) {
         while (dirent* e = readdir(dir)) {
@@ -133,7 +149,11 @@ TEST(Sdk008DownloadOnlyTest, DownloadingWithOnlyDownloadRoleOpensNoListener) {
     EXPECT_TRUE(falcon::validate_session_roles(roles, build).ok());
     auto policy = falcon::make_session_role_policy(roles, build);
 
+#ifdef _WIN32
+    const auto before = listening_endpoints_for_current_pid();
+#else
     const int before = listening_sockets_for_current_pid();
+#endif
     const auto out_dir = std::filesystem::temp_directory_path() / "sdk008-download-only";
     std::filesystem::create_directories(out_dir);
     const auto out_path = out_dir / "download-only.bin";
@@ -167,11 +187,30 @@ TEST(Sdk008DownloadOnlyTest, DownloadingWithOnlyDownloadRoleOpensNoListener) {
         const std::string saved((std::istreambuf_iterator<char>(in)),
                                 std::istreambuf_iterator<char>());
         EXPECT_EQ(saved, body);
+#ifdef _WIN32
+        const auto after = listening_endpoints_for_current_pid();
+        if (after != before) {
+            std::fprintf(stderr, "SDK-008 listener endpoints before=%zu after=%zu\n",
+                         before.size(), after.size());
+            for (const auto& endpoint : before) {
+                std::fprintf(stderr, "  before: %s\n", endpoint.c_str());
+            }
+            for (const auto& endpoint : after) {
+                std::fprintf(stderr, "  after: %s\n", endpoint.c_str());
+            }
+        }
+        EXPECT_EQ(after, before) << "download-only instance opened a listening socket";
+#else
         EXPECT_EQ(listening_sockets_for_current_pid(), before)
             << "download-only instance opened a listening socket";
+#endif
         (void)engine.drain_for_shutdown(std::chrono::milliseconds(50));
     }
+#ifdef _WIN32
+    EXPECT_EQ(listening_endpoints_for_current_pid(), before);
+#else
     EXPECT_EQ(listening_sockets_for_current_pid(), before);
+#endif
     std::filesystem::remove(out_path, ec);
     std::filesystem::remove(out_dir, ec);
     server.stop();
