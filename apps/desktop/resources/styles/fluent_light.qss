@@ -87,13 +87,17 @@ QPushButton:disabled {
 }
 
 /* Primary button: one solid accent per action group */
+/* Prototype .btn.primary is 32px tall including 7px vertical padding;
+   QSS min-height applies to the content box only, so pin the content height
+   to 18px instead of adding 32px on top of the padding. */
 QPushButton#primaryButton {
     background-color: {{accent}};
     color: {{accent_text}};
     border: none;
     border-radius: {{radius_control}}px;
     padding: {{pad_control_y}}px {{pad_control_x}}px;
-    min-height: 32px;
+    min-height: 18px;
+    font-size: 13px;
     font-weight: 600;
 }
 

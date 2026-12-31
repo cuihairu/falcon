@@ -1082,6 +1082,31 @@ TEST_F(ThemeManagerTest, CompletedRowActionHasConsistentHeightInBothThemes)
     EXPECT_GE(button.height(), button.minimumSizeHint().height());
 }
 
+TEST_F(ThemeManagerTest, PrimaryButtonMatchesPrototypeThirtyTwoPxHeight)
+{
+    for (const auto theme : {ThemeType::Light, ThemeType::Dark}) {
+        const QString qss = manager_->stylesheet(theme);
+        const int start = qss.indexOf(QStringLiteral("QPushButton#primaryButton {"));
+        ASSERT_NE(start, -1);
+        const int end = qss.indexOf(QLatin1Char('}'), start);
+        ASSERT_NE(end, -1);
+        const QString block = qss.mid(start, end - start);
+        EXPECT_TRUE(block.contains(QStringLiteral("min-height: 18px;")))
+            << "QSS min-height applies to content only; 18px + 7px*2 padding = 32px";
+        EXPECT_FALSE(block.contains(QStringLiteral("min-height: 32px;")));
+    }
+
+    manager_->set_theme(ThemeType::Light);
+    manager_->apply_stylesheet();
+    QWidget host;
+    QPushButton button(QStringLiteral("新建下载"), &host);
+    button.setObjectName(QStringLiteral("primaryButton"));
+    host.show();
+    QApplication::processEvents();
+    EXPECT_GE(button.height(), 30);
+    EXPECT_LE(button.height(), 34);
+}
+
 TEST_F(ThemeManagerTest, OffscreenFontsRenderChineseGlyphs)
 {
     if (QGuiApplication::platformName() != QLatin1String("offscreen")) {
