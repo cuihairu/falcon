@@ -26,10 +26,13 @@
 #endif
 #include <windows.h>
 #include <iphlpapi.h>
+#include <process.h>
+#define FALCON_SDK008_TEST_PID _getpid()
 #else
 #include <dirent.h>
 #include <unistd.h>
 #include <cstdio>
+#define FALCON_SDK008_TEST_PID getpid()
 #endif
 
 namespace {
@@ -118,12 +121,17 @@ ListeningEndpoints listening_endpoints_for_current_pid() {
                 // uid timeout inode ... The inode is the 10th token.
                 std::istringstream fields(row);
                 std::string token;
+                std::string local_address;
                 std::string inode;
                 for (int column = 0; column < 10 && (fields >> token); ++column) {
+                    if (column == 1) local_address = token;
                     if (column == 9) inode = token;
                 }
+                // /proc/net/tcp also carries mutable ref counts, queues and timers.
+                // Key by socket inode and local address so unrelated counter churn
+                // cannot be mistaken for a newly opened listening socket.
                 if (!inode.empty() && inodes.count(inode) > 0u) {
-                    endpoints.insert(inode + " " + row);
+                    endpoints.insert(inode + " " + local_address);
                 }
             }
             std::fclose(fp);
@@ -151,7 +159,10 @@ TEST(Sdk008DownloadOnlyTest, DownloadingWithOnlyDownloadRoleOpensNoListener) {
     auto policy = falcon::make_session_role_policy(roles, build);
 
     const auto before = listening_endpoints_for_current_pid();
-    const auto out_dir = std::filesystem::temp_directory_path() / "sdk008-download-only";
+    const auto out_dir = std::filesystem::temp_directory_path() /
+                         ("sdk008-download-only-" +
+                          std::to_string(static_cast<unsigned long long>(
+                              FALCON_SDK008_TEST_PID)));
     std::filesystem::create_directories(out_dir);
     const auto out_path = out_dir / "download-only.bin";
     std::error_code ec;
