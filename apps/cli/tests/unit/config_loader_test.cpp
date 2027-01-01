@@ -84,7 +84,7 @@ TEST_F(ConfigLoaderTest, LoadOrDefaultReturnsDefaults) {
     EXPECT_EQ(3, config.max_retries);
     EXPECT_TRUE(config.resume_enabled);
     EXPECT_TRUE(config.verify_ssl);
-    EXPECT_EQ("Falcon/0.2.0", config.user_agent);
+    EXPECT_EQ(falcon::VERSION_USER_AGENT, config.user_agent);
 }
 
 TEST_F(ConfigLoaderTest, GetConfigSearchPaths) {

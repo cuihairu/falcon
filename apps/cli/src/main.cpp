@@ -404,7 +404,8 @@ static void merge_config_with_file(CliArgs& args) {
     if (file_config.speed_limit > 0 && args.speed_limit == 0) {
         args.speed_limit = file_config.speed_limit;
     }
-    if (file_config.user_agent != "Falcon/0.2.0" && args.user_agent == "Falcon/0.2.0") {
+    if (file_config.user_agent != falcon::VERSION_USER_AGENT &&
+        args.user_agent == falcon::VERSION_USER_AGENT) {
         args.user_agent = file_config.user_agent;
     }
     if (!file_config.proxy.empty() && args.proxy.empty()) {

@@ -14,6 +14,8 @@
 #include "rpc/transfer_service.hpp"             // DDC-005c 设备面工具对照
 #include "mcp_server_test_common.hpp"
 
+#include <falcon/version.hpp>
+
 #include <csignal>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -423,12 +425,13 @@ TEST(McpServerHttpTest, InitializeHandshakeRoundTrip) {
     EXPECT_EQ(result.at("protocolVersion"), "2025-06-18");
     ASSERT_TRUE(result.at("capabilities").contains("tools"));
     EXPECT_EQ(result.at("serverInfo").at("name"), "falcon");
-    // 版本一致性钉子：上报值必须等于构建注入值（源 = 本包 project(VERSION)，
-    // 与 falcon-mcp --version 的 FALCON_MCP_VERSION 同源）。回改任何硬编码
-    // 字面量（如 core 的 FALCON_VERSION_STRING "0.1.0"）即红。
+    // Version consistency pin: the reported value must equal the build-injected
+    // version from cmake/FalconVersion.cmake, which reads FALCON_VERSION_STRING
+    // in libs/core/include/falcon/version.hpp.
     EXPECT_EQ(result.at("serverInfo").at("version").get<std::string>(),
               falcon::daemon::rpc::mcp_server_version());
-    EXPECT_EQ(result.at("serverInfo").at("version").get<std::string>(), "0.2.0");
+    EXPECT_EQ(result.at("serverInfo").at("version").get<std::string>(),
+              FALCON_VERSION_STRING);
 }
 
 TEST(McpServerHttpTest, InitializeIgnoresClientSessionHeaderAndCreatesNew) {

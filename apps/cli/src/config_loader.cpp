@@ -619,7 +619,8 @@ CliConfig merge_configs(const CliConfig& file_config, const CliConfig& cli_args)
     if (cli_args.speed_limit != 0) {
         merged.speed_limit = cli_args.speed_limit;
     }
-    if (!cli_args.user_agent.empty() && cli_args.user_agent != "Falcon/0.2.0") {
+    if (!cli_args.user_agent.empty() &&
+        cli_args.user_agent != falcon::VERSION_USER_AGENT) {
         merged.user_agent = cli_args.user_agent;
     }
     if (!cli_args.proxy.empty()) {

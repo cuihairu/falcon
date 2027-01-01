@@ -1,10 +1,12 @@
 cmake_minimum_required(VERSION 3.15)
 
-# 本包 project VERSION 是 falcon-mcp --version 的单一事实源（沿
-# falcon-cli 先例：版本注入前同步升所属包 project VERSION，防自报
-# 版本与发布版静默漂移）
+# The product version comes from cmake/FalconVersion.cmake, which reads
+# FALCON_VERSION_STRING in libs/core/include/falcon/version.hpp. Keeping this
+# project version aligned with the core header prevents MCP/daemon version drift.
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/FalconVersion.cmake)
+
 project(falcon-daemon
-    VERSION 0.2.0
+    VERSION ${FALCON_PROJECT_VERSION}
     DESCRIPTION "Falcon download daemon service"
     LANGUAGES CXX
 )

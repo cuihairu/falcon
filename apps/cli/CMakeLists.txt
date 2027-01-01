@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.15)
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/FalconVersion.cmake)
+
 project(falcon-cli
-    VERSION 0.2.0
+    VERSION ${FALCON_PROJECT_VERSION}
     DESCRIPTION "Falcon command-line download tool"
     LANGUAGES CXX
 )

@@ -81,6 +81,7 @@ if(NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     target_include_directories(falcon_cli_integration_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/include
     )
 
     target_link_libraries(falcon_cli_integration_tests

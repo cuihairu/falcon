@@ -6,6 +6,7 @@
 #pragma once
 
 #include <falcon/types.hpp>
+#include <falcon/version.hpp>
 
 #include <cstddef>
 #include <iosfwd>
@@ -37,7 +38,7 @@ struct CliArgs {
     std::string proxy;
     std::string proxy_user;
     std::string proxy_passwd;
-    std::string user_agent = "Falcon/0.2.0";
+    std::string user_agent = falcon::VERSION_USER_AGENT;
     std::string referer;
     std::vector<std::pair<std::string, std::string>> headers;
     std::string cookie_file;

@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.15)
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/FalconVersion.cmake)
+
 project(Falcon
-    VERSION 0.1.0
+    VERSION ${FALCON_PROJECT_VERSION}
     DESCRIPTION "Modern multi-protocol downloader library and tools"
     LANGUAGES CXX
 )

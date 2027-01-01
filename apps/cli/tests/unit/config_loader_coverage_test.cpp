@@ -169,7 +169,7 @@ TEST_F(ConfigLoaderCoverageTest, LoadEmptyJsonObjectKeepsDefaults) {
     EXPECT_EQ(30, config->timeout_seconds);
     EXPECT_TRUE(config->resume_enabled);
     EXPECT_TRUE(config->verify_ssl);
-    EXPECT_EQ("Falcon/0.2.0", config->user_agent);
+    EXPECT_EQ(falcon::VERSION_USER_AGENT, config->user_agent);
     EXPECT_TRUE(config->headers.empty());
 }
 

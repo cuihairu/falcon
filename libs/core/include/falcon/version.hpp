@@ -14,8 +14,11 @@ constexpr int VERSION_MAJOR = 0;
 constexpr int VERSION_MINOR = 1;
 constexpr int VERSION_PATCH = 0;
 
-/// 版本字符串
-constexpr const char* VERSION_STRING = "0.1.0";
+/// Version string derived from the single version macro.
+constexpr const char* VERSION_STRING = FALCON_VERSION_STRING;
+
+/// Default CLI User-Agent derived from the same version source.
+inline constexpr const char* VERSION_USER_AGENT = "Falcon/" FALCON_VERSION_STRING;
 
 /// 结构化版本信息
 struct Version {

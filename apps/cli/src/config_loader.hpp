@@ -15,6 +15,7 @@
 #pragma once
 
 #include <falcon/download_options.hpp>
+#include <falcon/version.hpp>
 
 #include <string>
 #include <vector>
@@ -42,7 +43,7 @@ struct CliConfig {
     bool verify_ssl = true;
 
     // 网络选项
-    std::string user_agent = "Falcon/0.2.0";
+    std::string user_agent = falcon::VERSION_USER_AGENT;
     std::string proxy;
     std::string proxy_type;
     std::string proxy_username;

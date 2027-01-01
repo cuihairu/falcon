@@ -13,6 +13,8 @@
 
 #include "cli_main_integration_test_common.hpp"
 
+#include <falcon/version.hpp>
+
 namespace {
 
 // ============================================================================
@@ -23,7 +25,7 @@ TEST_F(CliMainIntegrationTest, HelpLongOptionExitsZero) {
     auto r = run_cli({"--help"});
     EXPECT_EQ(r.exit_code, 0);
     EXPECT_FALSE(r.timed_out);
-    EXPECT_TRUE(contains(r.out, "Falcon CLI v0.2.0"));
+    EXPECT_TRUE(contains(r.out, std::string("Falcon CLI v") + falcon::VERSION_STRING));
     EXPECT_TRUE(contains(r.out, "Usage:"));
     EXPECT_TRUE(contains(r.out, "--min-split-size"));
 }
@@ -38,13 +40,13 @@ TEST_F(CliMainIntegrationTest, VersionLongOptionExitsZero) {
     auto r = run_cli({"--version"});
     EXPECT_EQ(r.exit_code, 0);
     EXPECT_TRUE(contains(r.out, "Falcon CLI"));
-    EXPECT_TRUE(contains(r.out, "v0.2.0"));
+    EXPECT_TRUE(contains(r.out, std::string("v") + falcon::VERSION_STRING));
 }
 
 TEST_F(CliMainIntegrationTest, VersionShortOptionExitsZero) {
     auto r = run_cli({"-V"});
     EXPECT_EQ(r.exit_code, 0);
-    EXPECT_TRUE(contains(r.out, "v0.2.0"));
+    EXPECT_TRUE(contains(r.out, std::string("v") + falcon::VERSION_STRING));
 }
 
 // ============================================================================

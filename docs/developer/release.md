@@ -22,21 +22,29 @@ with a pile of known bugs, the user deleted the release, and the red line was se
 
 ## Version numbering
 
-Semantic versioning (`MAJOR.MINOR.PATCH`), in principle. **The version truth is
-currently split across sources** (documented 2026-12-05, APPIMG-NIGHTLY-001
-verification):
+Semantic versioning (`MAJOR.MINOR.PATCH`), in principle. **The product version
+has a single source of truth**: `FALCON_VERSION_STRING` in
+`libs/core/include/falcon/version.hpp`.
 
-| Source | Current value | Used by |
-|--------|--------------|---------|
-| `libs/core/include/falcon/version.hpp` `FALCON_VERSION_STRING` | 0.1.0 | core library, desktop About/update-check (`update_checker.cpp`), daemon RPC `falcon.daemon.version` |
-| root `project(Falcon VERSION ...)` | 0.1.0 | root project scope |
-| `apps/cli/CMakeLists.txt` `project(falcon-cli VERSION ...)` → `FALCON_CLI_VERSION` | **0.2.0** | CLI banner (`Falcon CLI v…`), CLI default user-agent, CLI integration tests |
-| `apps/daemon/CMakeLists.txt` `project(falcon-daemon VERSION ...)` | **0.2.0** | MCP `serverInfo.version` (single source per its comment), OpenWrt ipk `0.2.0` |
+| Source | Derivation | Used by |
+|--------|-----------|---------|
+| `libs/core/include/falcon/version.hpp` `FALCON_VERSION_STRING` | **0.1.0** (macro) | core library, `VERSION_STRING`, `VERSION_USER_AGENT`, desktop About/update-check (`update_checker.cpp`), daemon RPC `falcon.daemon.version` |
+| `cmake/FalconVersion.cmake` | parses `FALCON_VERSION_STRING` | supplies `FALCON_PROJECT_VERSION` to root, CLI, daemon and desktop `project(VERSION)` |
+| `apps/cli/CMakeLists.txt` → `FALCON_CLI_VERSION` | `${FALCON_PROJECT_VERSION}` | CLI banner (`Falcon CLI v…`), CLI default user-agent, CLI integration tests |
+| `apps/daemon/CMakeLists.txt` → `FALCON_DAEMON_VERSION` | `${FALCON_PROJECT_VERSION}` | MCP `serverInfo.version` |
+| `packaging/openwrt/build-ipk.sh` | `0.0.0-nightly.<run>` by default, `--version <tag>` only on a formal release dispatch | OpenWrt ipk package filenames, control `Version` and iStore manifest |
 
-This 0.1.0 / 0.2.0 drift is real and visible in shipped nightlies (the AppImage
-CLI reports v0.2.0 while the daemon RPC reports 0.1.0). Unifying these sources
-is a version-numbering decision that belongs to the user — do not realign them
-silently as part of other work.
+The historical 0.1.0 / 0.2.0 drift came from the September 2026 CLI version
+injection, which bumped `project(falcon-cli VERSION)` to 0.2.0 to match a
+hardcoded `v0.2.0` banner; the OpenWrt ipk script then read that CLI version
+and published `luci-app-falcon_0.2.0-1_all.ipk` even though no 0.1.0 or 0.2.0
+release had been authorized. `scripts/verify_version_sources.py` and
+`scripts/verify_openwrt_ipk_version.py` guard against a second hardcoded
+version and against nightly ipks claiming an unreleased semver.
+
+The browser extension keeps its own Chrome Web Store version line
+(`apps/browser_extension/manifest.json`, currently 0.2.0); a downgrade there
+would be rejected by browsers.
 
 The repository contains no CPack configuration and no in-tree packaging
 machinery; all packaging happens inside GitHub Actions (below).
@@ -47,6 +55,8 @@ Nightly runs do not touch `version.hpp`. The pipeline derives its own identifier
 
 - `version = nightly`
 - `display_version = <date> (<short sha>)`
+- OpenWrt ipk `Version: 0.0.0-nightly.<run>-1` (iStore manifest `0.0.0`), so no
+  nightly package claims a semver release that has not been published
 
 Rolling `nightly` tags are deleted then re-published on every run so the asset
 list always reflects the latest build (delete-then-publish, nightly-build.yml).
