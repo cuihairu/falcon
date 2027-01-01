@@ -28,6 +28,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QMenu>
 #include <QEnterEvent>
 #include <QCursor>
 #include <QEventLoop>
@@ -1064,6 +1065,55 @@ TEST_F(ThemeManagerTest, ComboPopupStyleSuppressesNativeSquarePanel)
         << "rectangular native drop shadow must not surround the rounded popup";
 #endif
     combo.hidePopup();
+}
+
+TEST_F(ThemeManagerTest, ContextMenuPopupHasRoundedRulesWithoutSquareShadow)
+{
+    manager_->apply_stylesheet();
+    for (const auto theme : {ThemeType::Light, ThemeType::Dark}) {
+        const QString qss = manager_->stylesheet(theme);
+        const int start = qss.indexOf(QStringLiteral("QMenu {"));
+        ASSERT_NE(start, -1);
+        const int end = qss.indexOf(QLatin1Char('}'), start);
+        ASSERT_NE(end, -1);
+        const int radius = tokens_for(ThemeFamily::Warm, theme).shape.radius_card;
+        EXPECT_TRUE(qss.mid(start, end - start)
+                        .contains(QStringLiteral("border-radius: %1px;").arg(radius)));
+    }
+
+    QWidget plain;
+    EXPECT_FALSE(ComboPopupStyle::is_menu_popup(&plain));
+    QMenu menu;
+    EXPECT_TRUE(ComboPopupStyle::is_menu_popup(&menu));
+    menu.addAction(QStringLiteral("暂停下载"));
+    auto* submenu = menu.addMenu(QStringLiteral("移动到…"));
+    submenu->addAction(QStringLiteral("默认目录"));
+    EXPECT_TRUE(ComboPopupStyle::is_menu_popup(submenu));
+
+    menu.popup(QPoint(40, 40));
+    QEventLoop loop;
+    QTimer::singleShot(150, &loop, &QEventLoop::quit);
+    loop.exec();
+    // Translucency exposes gray triangular corner backing outside the rounded
+    // QSS surface on Windows; only the native rectangular shadow is removed.
+    EXPECT_FALSE(menu.testAttribute(Qt::WA_TranslucentBackground));
+    EXPECT_FALSE(submenu->testAttribute(Qt::WA_TranslucentBackground));
+#ifdef Q_OS_WIN
+    const auto hwnd = reinterpret_cast<HWND>(menu.winId());
+    EXPECT_EQ(GetClassLongPtrW(hwnd, GCL_STYLE) & CS_DROPSHADOW, 0L)
+        << "rectangular native drop shadow must not surround the rounded context menu";
+#endif
+    submenu->popup(QPoint(260, 40));
+    QEventLoop sub_loop;
+    QTimer::singleShot(150, &sub_loop, &QEventLoop::quit);
+    sub_loop.exec();
+#ifdef Q_OS_WIN
+    const auto sub_hwnd = reinterpret_cast<HWND>(submenu->winId());
+    EXPECT_EQ(GetClassLongPtrW(sub_hwnd, GCL_STYLE) & CS_DROPSHADOW, 0L)
+        << "submenu must not carry a rectangular native shadow either";
+#endif
+    submenu->close();
+    menu.close();
 }
 
 TEST_F(ThemeManagerTest, StatusBarActionsHaveSymmetricVerticalClearance)

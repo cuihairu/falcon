@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QEvent>
+#include <QMenu>
 #include <QObject>
 #include <QPointer>
 #include <QProxyStyle>
@@ -22,6 +23,8 @@ namespace falcon::desktop {
 // PE_PanelMenu; suppressing both primitives leaves only the themed rounded
 // popup border visible. The proxy is installed between two QStyleSheetStyle
 // layers so item-delegate QSS (such as rounded selected rows) still applies.
+// The Windows popup filter also clears CS_DROPSHADOW for QMenu context menus,
+// whose rounded QSS surface otherwise gets a square native shadow underneath.
 class ComboPopupStyle final : public QProxyStyle {
 public:
     explicit ComboPopupStyle(QStyle* base)
@@ -38,6 +41,11 @@ public:
                              QLatin1String("QComboBoxPrivateContainer");
     }
 
+    static bool is_menu_popup(const QWidget* widget)
+    {
+        return qobject_cast<const QMenu*>(widget) != nullptr;
+    }
+
     static ComboPopupStyle* installed_instance() { return installed_.data(); }
 
     // Install after QApplication::setStyleSheet() has created QStyleSheetStyle.
@@ -49,9 +57,7 @@ public:
         auto* proxy = new ComboPopupStyle(QApplication::style());
         installed_ = proxy;
         QApplication::setStyle(proxy);
-#ifdef Q_OS_WIN
-        install_shadow_filter();
-#endif
+        install_popup_filter();
     }
 
     void drawPrimitive(PrimitiveElement element, const QStyleOption* option,
@@ -76,10 +82,12 @@ public:
     }
 
 private:
-#ifdef Q_OS_WIN
-    // Windows applies CS_DROPSHADOW to the popup's top-level window class,
-    // producing a rectangular shadow beneath the rounded corners. Clearing it
-    // removes the square bottom layer without changing other popup widgets.
+    // On Windows, CS_DROPSHADOW on the popup's top-level window class produces
+    // a rectangular shadow beneath the rounded corners of both combo popups and
+    // QMenu context menus. Clearing it removes the square bottom layer without
+    // changing other popup widgets. WA_TranslucentBackground is deliberately
+    // avoided: it exposes gray triangular corner backing outside the rounded
+    // QSS surface on Windows.
     class ShadowFilter final : public QObject {
     public:
         explicit ShadowFilter(QObject* parent = nullptr)
@@ -92,7 +100,8 @@ private:
         {
             if (ev->type() == QEvent::Show) {
                 if (auto* widget = qobject_cast<QWidget*>(obj);
-                    is_combo_popup_container(widget)) {
+                    is_combo_popup_container(widget) || is_menu_popup(widget)) {
+#ifdef Q_OS_WIN
                     const auto hwnd = reinterpret_cast<HWND>(widget->winId());
                     const auto style = GetClassLongPtrW(hwnd, GCL_STYLE);
                     if (style & CS_DROPSHADOW) {
@@ -101,20 +110,20 @@ private:
                                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                                          SWP_FRAMECHANGED);
                     }
+#endif
                 }
             }
             return QObject::eventFilter(obj, ev);
         }
     };
 
-    static void install_shadow_filter()
+    static void install_popup_filter()
     {
         if (!qApp->property("falconComboShadowFilter").toBool()) {
             qApp->setProperty("falconComboShadowFilter", true);
             qApp->installEventFilter(new ShadowFilter(qApp));
         }
     }
-#endif
 
     static inline QPointer<ComboPopupStyle> installed_;
 };

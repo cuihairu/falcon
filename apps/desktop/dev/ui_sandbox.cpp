@@ -34,6 +34,9 @@
  *     connection cards at the prototype viewport using isolated settings.
  *   falcon-ui-sandbox --discovery-engines [output_dir] Capture the expanded
  *     engine section (resource discovery) in both themes at 1120 wide.
+ *   falcon-ui-sandbox --real-menu [output_dir] Capture a real native QMenu
+ *     popup on a desktop platform (QT_QPA_PLATFORM=windows) to inspect
+ *     rounded corners and shadow outside offscreen renders.
  *
  * @author Falcon Team
  * @date 2026-09-17
@@ -42,6 +45,11 @@
 #include "sandbox_shell.hpp"
 #include "sandbox_previews.hpp"
 #include "pages/my_library_page.hpp"
+
+#include <QGuiApplication>
+#include <QMenu>
+#include <QScreen>
+#include <QTimer>
 
 int main(int argc, char** argv)
 {
@@ -83,6 +91,7 @@ int main(int argc, char** argv)
     bool pair_flow_mode = false;
     bool login_flow_mode = false;
     bool ctx_menus_mode = false;
+    bool real_menu_mode = false;
     bool airdrop_mode = false;
     bool cross_device_mode = false;
     bool friends_mode = false;
@@ -149,6 +158,10 @@ int main(int argc, char** argv)
         ctx_menus_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_ctx_menus_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--real-menu") == 0) {
+        real_menu_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_real_menu_shots");
     } else if (argc > 1 && qstrcmp(argv[1], "--airdrop") == 0) {
         airdrop_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -239,6 +252,36 @@ int main(int argc, char** argv)
     }
 
     ThemeManager theme;
+
+    // Capture a real native QMenu popup on a desktop platform so rounded
+    // corners and the drop shadow can be inspected outside offscreen renders.
+    if (real_menu_mode) {
+        theme.set_theme(ThemeType::Light);
+        QWidget anchor;
+        anchor.setFixedSize(420, 260);
+        anchor.setStyleSheet(QStringLiteral("background: #f6f4f1;"));
+        anchor.show();
+        QMenu menu(QStringLiteral("任务菜单"), &anchor);
+        menu.addAction(QStringLiteral("暂停下载"));
+        menu.addAction(QStringLiteral("打开文件夹"));
+        auto* submenu = menu.addMenu(QStringLiteral("移动到…"));
+        submenu->addAction(QStringLiteral("默认目录"));
+        QTimer::singleShot(150, [&]() {
+            menu.popup(anchor.mapToGlobal(QPoint(60, 60)));
+        });
+        QTimer::singleShot(500, [&]() {
+            if (auto* screen = QGuiApplication::primaryScreen()) {
+                const QRect rect = menu.geometry().adjusted(-20, -20, 20, 20);
+                const QPixmap shot = screen->grabWindow(0, rect.x(), rect.y(),
+                                                        rect.width(), rect.height());
+                shot.save(QDir(out_dir).filePath(QStringLiteral("real-context-menu.png")));
+            }
+            menu.close();
+            anchor.close();
+            QApplication::quit();
+        });
+        return app.exec();
+    }
 
     // --settings-shots <目录>：逐个设置分组截图（行式布局/分隔线/分段器底纹验收）
     if (argc > 1 && qstrcmp(argv[1], "--settings-shots") == 0) {
