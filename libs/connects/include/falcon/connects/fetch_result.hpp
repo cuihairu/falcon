@@ -67,6 +67,8 @@ private:
         bool committed = false;
     };
 
+    SubmitStatus commit_assembly(Assembly& assembly, std::uint64_t begin);
+
     DelegatedFetchAuthority& authority_;
     WriteSink sink_;
     PersistSink persist_;

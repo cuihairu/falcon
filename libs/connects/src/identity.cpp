@@ -125,6 +125,11 @@ bool write_atomic(const std::string& path, const std::string& text) {
         fs::remove(tmp, ec);
         return false;
     }
+    // The file carries the device's Ed25519 private seed: restrict it to the
+    // owner (the temp file was created with the process umask).
+    std::error_code perm_ec;
+    fs::permissions(target, fs::perms::owner_read | fs::perms::owner_write,
+                    fs::perm_options::replace, perm_ec);
     return true;
 }
 
@@ -150,19 +155,26 @@ bool load_or_create_identity(const std::string& path, IdentityLoadResult& out) {
     std::error_code ec;
     if (fs::exists(path, ec)) {
         std::ifstream in(path, std::ios::binary);
-        if (in) {
-            const std::string text((std::istreambuf_iterator<char>(in)),
-                                   std::istreambuf_iterator<char>());
-            DeviceIdentity loaded{};
-            if (parse_file(text, loaded)) {
-                out.identity = loaded;  // 重启复用：以文件为准
-                out.note = "loaded existing identity";
-                return true;
-            }
+        if (!in) {
+            // The file exists but cannot be opened: never rotate over a
+            // readable identity just because of a transient/permission error.
+            out.note = "cannot open identity file";
+            return false;
+        }
+        const std::string text((std::istreambuf_iterator<char>(in)),
+                               std::istreambuf_iterator<char>());
+        DeviceIdentity loaded{};
+        if (parse_file(text, loaded)) {
+            out.identity = loaded;  // 重启复用：以文件为准
+            out.note = "loaded existing identity";
+            return true;
         }
         // 文件损坏：重新生成（已在函数开头生成），标 rotated。
         out.rotated = true;
         out.note = "corrupt identity file rotated";
+    } else if (ec) {
+        out.note = "cannot inspect identity file: " + ec.message();
+        return false;
     } else {
         out.created = true;
         out.note = "created new identity";

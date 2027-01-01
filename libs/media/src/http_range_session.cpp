@@ -265,8 +265,10 @@ MediaRangeResult MediaHttpRangeSession::get_range(
         return result;
     }
     if (status == 200) {
+        // A 200 means the server ignored Range and sent the whole entity from
+        // byte 0, so the returned bytes start at offset 0, not request.offset.
         result.status = MediaHttpStatus::Ok200;
-        result.offset = request.offset;
+        result.offset = 0;
         result.total_size = response_body.size();
         result.bytes.assign(response_body.begin(), response_body.end());
         return result;

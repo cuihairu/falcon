@@ -218,7 +218,7 @@ TEST(MediaSwarmClientTest, AnnounceIsGatedByVerificationAndAuthorization) {
     nlohmann::json unsigned_params = params;
     unsigned_params.erase("sig");
     const std::string payload = media_swarm_signing_payload(
-        kMediaSwarmMethodAnnounce, params.at("nonce").get<std::string>(),
+        kMediaSwarmMethodAnnounce, params.at("session").get<std::string>(),
         unsigned_params.dump(-1, ' ', false));
     EXPECT_TRUE(verify_ed25519(swarm.identity, payload,
                                params.at("sig").get<std::string>()));
@@ -263,7 +263,7 @@ TEST(MediaSwarmClientTest, RetractAndUnsubscribeClearSession) {
         swarm.identity,
         media_swarm_signing_payload(
             kMediaSwarmMethodRetract,
-            unsigned_params.at("nonce").get<std::string>(),
+            unsigned_params.at("session").get<std::string>(),
             unsigned_params.dump(-1, ' ', false)),
         swarm.requests.back().at("params").at("sig").get<std::string>()));
 

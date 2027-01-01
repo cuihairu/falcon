@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -35,14 +36,26 @@ size_t parse_size(const std::string& size_str) {
     std::regex size_regex("(\\d+(?:\\.\\d+)?)\\s*(B|KB|MB|GB|TB)", std::regex::icase);
     std::smatch match;
     if (std::regex_search(size_str, match, size_regex)) {
-        double value = std::stod(match[1].str());
+        double value = 0.0;
+        try {
+            value = std::stod(match[1].str());
+        } catch (const std::exception&) {
+            // A huge digit run overflows stod; treat it as an unparseable size.
+            return 0;
+        }
         std::string unit = match[2].str();
         std::transform(unit.begin(), unit.end(), unit.begin(), ::toupper);
-        if (unit == "B") return static_cast<size_t>(value);
-        if (unit == "KB") return static_cast<size_t>(value * 1024);
-        if (unit == "MB") return static_cast<size_t>(value * 1024 * 1024);
-        if (unit == "GB") return static_cast<size_t>(value * 1024 * 1024 * 1024);
-        if (unit == "TB") return static_cast<size_t>(value * 1024ULL * 1024 * 1024 * 1024);
+        double multiplier = 1.0;
+        if (unit == "KB") multiplier = 1024.0;
+        else if (unit == "MB") multiplier = 1024.0 * 1024.0;
+        else if (unit == "GB") multiplier = 1024.0 * 1024.0 * 1024.0;
+        else if (unit == "TB") multiplier = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+        const double bytes = value * multiplier;
+        if (!std::isfinite(bytes) || bytes < 0 ||
+            bytes > static_cast<double>((std::numeric_limits<size_t>::max)())) {
+            return 0;
+        }
+        return static_cast<size_t>(bytes);
     }
     return 0;
 }

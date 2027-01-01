@@ -619,6 +619,9 @@ void SegmentedPuller::download_sharded(PullExecution& execution,
                 const int cap = s.accept_ranges ? per_source_cap : 1;
                 if (in_flight[idx] >= cap) continue;
                 if (!c.last_source.empty() && s.origin == c.last_source) {
+                    // Assignable but just failed this shard: remember it as
+                    // the sole-source last resort instead of never retrying.
+                    if (fallback == kNone) fallback = idx;
                     continue;
                 }
                 best = idx;
@@ -726,7 +729,6 @@ void SegmentedPuller::download_sharded(PullExecution& execution,
                 }
             }
 
-            PullSource& src = pool[claim.src];
             SessionScratch scratch;
             {
                 std::lock_guard<std::mutex> lk(live_m);
@@ -762,6 +764,10 @@ void SegmentedPuller::download_sharded(PullExecution& execution,
 
             {
                 std::lock_guard<std::mutex> lock(m);
+                // Re-fetch the source under the lock: the pool is a vector and
+                // a source that joined mid-download may have reallocated it,
+                // which would dangle any reference taken before the session.
+                PullSource& src = pool[claim.src];
                 in_flight[claim.src]--;
                 in_flight_count.fetch_sub(1, std::memory_order_relaxed);
                 auto& c = cells[claim.shard];

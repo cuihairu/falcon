@@ -126,7 +126,9 @@ public:
         if (!count) return {};
         std::vector<falcon_kv> buffer(count);
         const uint32_t written = plugin_->get_user_info(plugin_, buffer.data(), count);
-        return abi::from_kv(buffer.data(), written);
+        // A plugin that reports its total entry count rather than the number
+        // written must not make the facade read past the buffer.
+        return abi::from_kv(buffer.data(), written > count ? count : written);
     }
 
     std::map<std::string, size_t> get_quota_info() override {
@@ -136,7 +138,8 @@ public:
         if (!count) return out;
         std::vector<falcon_kv> buffer(count);
         const uint32_t written = plugin_->get_quota_info(plugin_, buffer.data(), count);
-        for (uint32_t i = 0; i < written; ++i) {
+        const uint32_t entries = written > count ? count : written;
+        for (uint32_t i = 0; i < entries; ++i) {
             try {
                 out[abi::copy(buffer[i].key)] =
                     static_cast<size_t>(std::stoull(abi::copy(buffer[i].value)));

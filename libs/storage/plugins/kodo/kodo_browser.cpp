@@ -493,11 +493,11 @@ std::vector<RemoteResource> KodoBrowser::list_directory(
 
     // Build the list request
     std::string list_url = p_impl_->build_rsf_url("list");
-    std::string bucket_encoded = p_impl_->encode_base64_url(p_impl_->kodo_url_.bucket);
 
-    // Build the request body
+    // Build the request body (rsf /list takes the plain bucket name; the
+    // base64url form is only for /stat and /delete entry paths).
     json request_body = {
-        {"bucket", bucket_encoded}
+        {"bucket", p_impl_->kodo_url_.bucket}
     };
 
     if (!path.empty() && path != "/") {

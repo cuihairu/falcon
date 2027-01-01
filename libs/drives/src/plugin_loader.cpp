@@ -253,6 +253,9 @@ public:
 
         bool accepted = false;
         for (uint32_t i = 0; i < manifest->descriptor_count; ++i) {
+            // Each descriptor is accepted or rejected on its own; a stale
+            // accepted flag from a previous descriptor must not register it.
+            accepted = false;
             const falcon_plugin_descriptor* desc = manifest->descriptors[i];
             if (!desc || !FALCON_PLUGIN_ABI_COMPATIBLE(desc->abi_version) ||
                     !desc->service || !desc->name) {

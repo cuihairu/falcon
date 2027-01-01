@@ -59,7 +59,20 @@ DeviceChannel::~DeviceChannel() {
 
 DeviceChannel::DeviceChannel(DeviceChannel&&) noexcept = default;
 
-DeviceChannel& DeviceChannel::operator=(DeviceChannel&&) noexcept = default;
+DeviceChannel& DeviceChannel::operator=(DeviceChannel&& other) noexcept {
+    if (this != &other) {
+        // Defaulted move-assignment would free the old Impl without closing
+        // its link, leaving the peer endpoint with a dangling pointer.
+        try {
+            close();
+        } catch (...) {
+            // Move-assignment is noexcept; a throwing close handler must not
+            // turn into terminate.
+        }
+        impl_ = std::move(other.impl_);
+    }
+    return *this;
+}
 
 void DeviceChannel::set_data_handler(DataHandler handler) {
     if (!impl_ || !impl_->link || impl_->link->closed

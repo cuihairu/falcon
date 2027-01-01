@@ -812,7 +812,16 @@ bool RemoteCatalogBrowser::load(std::string& error) {
         }
         TrustRootDoc parsed;
         std::string parse_error;
-        std::string root_json = item["root_json"].get<std::string>();
+        std::string root_json;
+        std::string source;
+        std::string added_at;
+        if (!field_string(item, "root_json", root_json) ||
+            !field_string(item, "source", source) ||
+            !field_string(item, "added_at", added_at)) {
+            error = "invalid_trust_store_entry";
+            roots_.clear();
+            return false;
+        }
         if (!parse_trust_root(root_json, parsed, parse_error)) {
             error = "invalid_trust_store_root:" + parse_error;
             roots_.clear();
@@ -821,8 +830,8 @@ bool RemoteCatalogBrowser::load(std::string& error) {
         CatalogTrustRoot root;
         root.root_id = parsed.root_id;
         root.root_public_key = parsed.root_public_key;
-        root.source = item["source"].get<std::string>();
-        root.added_at = item["added_at"].get<std::string>();
+        root.source = source;
+        root.added_at = added_at;
         root.root_json = root_json;
         if (root.source != "official" && root.source != "custom") {
             error = "invalid_trust_store_source";

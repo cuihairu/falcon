@@ -149,10 +149,14 @@ public:
         std::map<std::string, std::string> lower_headers;
 
         // 转换headers为小写并构建canonical headers
+        // OSS V1 signs only x-oss-* headers in CanonicalizedOSSHeaders; Date
+        // and Host are covered by separate fields of the string-to-sign.
         for (const auto& [key, value] : headers) {
             std::string lower_key = key;
             std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(), ::tolower);
-            lower_headers[lower_key] = value;
+            if (lower_key.rfind("x-oss-", 0) == 0) {
+                lower_headers[lower_key] = value;
+            }
         }
 
         // 按字母顺序排序headers
@@ -358,9 +362,14 @@ public:
 
     std::string get_gmt_time() {
         time_t now = time(nullptr);
-        struct tm* timeinfo = gmtime(&now);
+        struct tm timeinfo{};
+#ifdef _WIN32
+        gmtime_s(&timeinfo, &now);
+#else
+        gmtime_r(&now, &timeinfo);
+#endif
         char buffer[80];
-        strftime(buffer, sizeof(buffer), "%a, %d %b %Y %H:%M:%S GMT", timeinfo);
+        strftime(buffer, sizeof(buffer), "%a, %d %b %Y %H:%M:%S GMT", &timeinfo);
         return std::string(buffer);
     }
 

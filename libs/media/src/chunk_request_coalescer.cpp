@@ -55,7 +55,15 @@ ChunkFetchOutcome ChunkRequestCoalescer::fetch(const ChunkKey& key,
     if (!fetch_) {
         produced = ChunkFetchOutcome{false, {}, "missing_fetcher"};
     } else {
-        produced = fetch_(key);
+        try {
+            produced = fetch_(key);
+        } catch (const std::exception& error) {
+            // A throwing fetcher must still complete the in-flight entry or
+            // every waiter blocks forever on entry->done.
+            produced = ChunkFetchOutcome{false, {}, error.what()};
+        } catch (...) {
+            produced = ChunkFetchOutcome{false, {}, "fetcher_threw"};
+        }
     }
     std::lock_guard<std::mutex> lock(mutex_);
     const auto current = in_flight_.find(key);

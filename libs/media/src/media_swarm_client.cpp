@@ -381,8 +381,11 @@ MediaSwarmRpcError MediaSwarmClient::announce_chunk(
                             {"size", chunk.length}}})},
     };
     const std::string canonical = canonical_json(params);
+    // The rendezvous server signs announce/retract with the session in the
+    // nonce slot (section 16.2, no per-request challenge); the random nonce
+    // stays only as a params field so both sides canonicalize the same bytes.
     const std::string payload =
-        media_swarm_signing_payload(kMediaSwarmMethodAnnounce, nonce, canonical);
+        media_swarm_signing_payload(kMediaSwarmMethodAnnounce, session_, canonical);
     const std::string sig = media_swarm_sign(identity_, payload);
     if (sig.empty()) {
         return local_error(kMediaSwarmTransportError, "Ed25519 signing failed");
@@ -410,7 +413,7 @@ MediaSwarmRpcError MediaSwarmClient::retract_chunk(
                           {"sha256s", nlohmann::json::array({sha256_hex_digest})}};
     const std::string canonical = canonical_json(params);
     const std::string payload =
-        media_swarm_signing_payload(kMediaSwarmMethodRetract, nonce, canonical);
+        media_swarm_signing_payload(kMediaSwarmMethodRetract, session_, canonical);
     const std::string sig = media_swarm_sign(identity_, payload);
     if (sig.empty()) {
         return local_error(kMediaSwarmTransportError, "Ed25519 signing failed");

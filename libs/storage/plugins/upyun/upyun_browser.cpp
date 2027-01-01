@@ -331,9 +331,14 @@ public:
 
     std::string get_gmt_time() {
         time_t now = time(nullptr);
-        struct tm* timeinfo = gmtime(&now);
+        struct tm timeinfo{};
+#ifdef _WIN32
+        gmtime_s(&timeinfo, &now);
+#else
+        gmtime_r(&now, &timeinfo);
+#endif
         char buffer[80];
-        strftime(buffer, sizeof(buffer), "%a, %d %b %Y %H:%M:%S GMT", timeinfo);
+        strftime(buffer, sizeof(buffer), "%a, %d %b %Y %H:%M:%S GMT", &timeinfo);
         return std::string(buffer);
     }
 

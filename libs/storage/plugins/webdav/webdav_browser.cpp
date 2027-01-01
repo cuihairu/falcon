@@ -17,6 +17,7 @@
 #include <falcon/logger.hpp>
 
 #include "webdav_propfind_xml.hpp"
+#include "../cloud_delete_scope.hpp"
 
 #include <curl/curl.h>
 #include <algorithm>
@@ -603,6 +604,9 @@ bool WebDavBrowser::create_directory(const std::string& path, bool recursive) {
 
 bool WebDavBrowser::remove(const std::string& path, bool recursive) {
     const std::string normalized = p_impl_->normalize_virtual(path);
+    // Reject the share root and dot components before DELETE can normalize
+    // them (same guard the cloud browsers apply to recursive deletes).
+    if (recursive && !falcon::storage::detail::safe_delete_key(normalized)) return false;
 
     std::map<std::string, std::string> headers;
     if (recursive) {

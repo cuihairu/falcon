@@ -79,9 +79,14 @@ static std::string to_lower_ascii(const std::string& s) {
 /// x-amz-date 取值（ISO 8601 基本格式，UTC）
 static std::string amz_date_of(const std::chrono::system_clock::time_point& tp) {
     auto time_t = std::chrono::system_clock::to_time_t(tp);
-    struct tm* timeinfo = gmtime(&time_t);
+    struct tm timeinfo{};
+#ifdef _WIN32
+    gmtime_s(&timeinfo, &time_t);
+#else
+    gmtime_r(&time_t, &timeinfo);
+#endif
     char buffer[32];
-    strftime(buffer, sizeof(buffer), "%Y%m%dT%H%M%SZ", timeinfo);
+    strftime(buffer, sizeof(buffer), "%Y%m%dT%H%M%SZ", &timeinfo);
     return std::string(buffer);
 }
 
@@ -453,9 +458,14 @@ public:
 
     std::string get_current_time() {
         time_t now = time(nullptr);
-        struct tm* timeinfo = gmtime(&now);
+        struct tm timeinfo{};
+#ifdef _WIN32
+        gmtime_s(&timeinfo, &now);
+#else
+        gmtime_r(&now, &timeinfo);
+#endif
         char buffer[80];
-        strftime(buffer, sizeof(buffer), "%a, %d %b %Y %H:%M:%S GMT", timeinfo);
+        strftime(buffer, sizeof(buffer), "%a, %d %b %Y %H:%M:%S GMT", &timeinfo);
         return std::string(buffer);
     }
 

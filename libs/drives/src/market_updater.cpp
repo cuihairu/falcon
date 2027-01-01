@@ -90,6 +90,14 @@ UpdateReport MarketUpdater::run(const std::string& index_url) {
             const std::string target = entry.payload_path.empty()
                                            ? entry.name + "-" + entry.version + ".payload"
                                            : fs::path(entry.payload_path).filename().string();
+            // A manifest-supplied name must stay a bare file name inside the
+            // quarantine directory; reject separators and dot components.
+            if (target.empty() || target == "." || target == ".." ||
+                target.find('/') != std::string::npos ||
+                target.find('\\') != std::string::npos) {
+                report.failures.push_back(entry.name + ": invalid payload name");
+                continue;
+            }
             const fs::path staged_file = incoming / target;
             {
                 std::ofstream out(staged_file, std::ios::binary | std::ios::trunc);

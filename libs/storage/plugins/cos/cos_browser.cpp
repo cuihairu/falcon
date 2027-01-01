@@ -177,10 +177,10 @@ public:
     std::string generate_cos_signature(const std::string& method,
                                        const std::string& uri,
                                        const std::map<std::string, std::string>& headers,
-                                       const std::string& query_string = "",
-                                       const std::string& body = "") {
+                                       const std::string& query_string,
+                                       const std::string& body,
+                                       const std::string& timestamp) {
         // COS签名算法版本3 (TC3-HMAC-SHA256)
-        std::string timestamp = std::to_string(time(nullptr));
         std::string date = get_date(timestamp);
 
         // 1. 拼接CanonicalRequest
@@ -279,12 +279,17 @@ public:
             uri = "/" + cos_url_.bucket + uri;
         }
 
-        // 生成签名
-        std::string authorization = generate_cos_signature(method, uri, headers, query_string, body);
+        // TC3 signs x-tc-action and x-tc-timestamp; both must also be sent or
+        // the server recomputes a different signature and rejects the request.
+        const std::string timestamp = std::to_string(time(nullptr));
+        std::string authorization =
+            generate_cos_signature(method, uri, headers, query_string, body, timestamp);
 
         // 准备请求头
         std::map<std::string, std::string> request_headers = headers;
         request_headers["Authorization"] = authorization;
+        request_headers["x-tc-action"] = get_cos_action(method, query_string);
+        request_headers["x-tc-timestamp"] = timestamp;
 
         // 设置请求头
         curl_slist* header_list = nullptr;
@@ -440,9 +445,14 @@ public:
 
     std::string get_date(const std::string& timestamp) {
         time_t ts = static_cast<time_t>(std::stoul(timestamp));
-        struct tm* timeinfo = gmtime(&ts);
+        struct tm timeinfo{};
+#ifdef _WIN32
+        gmtime_s(&timeinfo, &ts);
+#else
+        gmtime_r(&ts, &timeinfo);
+#endif
         char buffer[11];
-        strftime(buffer, sizeof(buffer), "%Y-%m-%d", timeinfo);
+        strftime(buffer, sizeof(buffer), "%Y-%m-%d", &timeinfo);
         return std::string(buffer);
     }
 
@@ -635,9 +645,8 @@ bool COSBrowser::connect(const std::string& url,
 
     // 测试连接
     std::string test_url = p_impl_->build_cos_url(p_impl_->cos_url_.bucket);
-    test_url += "?max-keys=1";
     bool ok = false;
-    p_impl_->perform_cos_request("GET", test_url, {}, "", "", nullptr, &ok);
+    p_impl_->perform_cos_request("GET", test_url, {}, "max-keys=1", "", nullptr, &ok);
 
     return ok;
 }
@@ -846,7 +855,7 @@ std::map<std::string, uint64_t> COSBrowser::get_quota_info() {
     // COS不直接提供配额信息
     // 可以通过GetBucketStatistics API获取统计信息
     std::string url = p_impl_->build_cos_url(p_impl_->cos_url_.bucket);
-    std::string response = p_impl_->perform_cos_request("GET", url + "?statistics");
+    std::string response = p_impl_->perform_cos_request("GET", url, {}, "statistics");
 
 #ifndef FALCON_BROWSER_NO_JSON
     try {

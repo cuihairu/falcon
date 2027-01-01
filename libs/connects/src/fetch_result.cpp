@@ -1,6 +1,7 @@
 #include <falcon/connects/fetch_result.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace falcon::connects {
@@ -31,11 +32,23 @@ SubmitStatus DelegatedFetchResultCommitter::submit_lease(
         return SubmitStatus::kStaleLease;
     }
 
+    // The caller-held copy is only a claim: the authority's stored lease is
+    // the source of truth for the granted scope and assistant.
+    const auto* authoritative = authority_.find_lease(lease_id);
+    if (!authoritative || authoritative->assistant != assistant ||
+        authoritative->scope.offset != lease.scope.offset ||
+        authoritative->scope.length != lease.scope.length) {
+        return SubmitStatus::kInvalidLease;
+    }
+
     auto& assembly = assemblies_[lease_id];
     if (assembly.committed) return SubmitStatus::kCommitted;
     if (chunk.empty()) return SubmitStatus::kOutOfRange;
 
     const std::uint64_t begin = lease.scope.offset;
+    if (lease.scope.length > std::numeric_limits<std::uint64_t>::max() - begin) {
+        return SubmitStatus::kOutOfRange;
+    }
     const std::uint64_t end = begin + lease.scope.length;
     if (offset < begin || offset >= end
         || static_cast<std::uint64_t>(chunk.size()) > end - offset) {
@@ -46,12 +59,22 @@ SubmitStatus DelegatedFetchResultCommitter::submit_lease(
         assembly.data.assign(lease.scope.length, 0);
         assembly.received.assign(lease.scope.length, false);
     }
-    if (persist_ && !persist_(offset, chunk)) return SubmitStatus::kWriteFailed;
 
     const auto relative = static_cast<std::size_t>(offset - begin);
     for (std::size_t i = 0; i < chunk.size(); ++i) {
-        if (assembly.received[relative + i]) return SubmitStatus::kDuplicate;
+        if (assembly.received[relative + i]) {
+            // Retry of a chunk already accepted: when every byte has been
+            // received but the final sink write failed earlier, retry that
+            // write instead of rejecting the retry as a duplicate forever.
+            if (assembly.count == assembly.received.size() && !assembly.committed) {
+                return commit_assembly(assembly, begin);
+            }
+            return SubmitStatus::kDuplicate;
+        }
     }
+
+    if (persist_ && !persist_(offset, chunk)) return SubmitStatus::kWriteFailed;
+
     for (std::size_t i = 0; i < chunk.size(); ++i) {
         assembly.received[relative + i] = true;
         assembly.data[relative + i] = chunk[i];
@@ -59,6 +82,11 @@ SubmitStatus DelegatedFetchResultCommitter::submit_lease(
     assembly.count += chunk.size();
 
     if (assembly.count < assembly.received.size()) return SubmitStatus::kOk;
+    return commit_assembly(assembly, begin);
+}
+
+SubmitStatus DelegatedFetchResultCommitter::commit_assembly(
+    Assembly& assembly, std::uint64_t begin) {
     if (!sink_ || !sink_(begin, assembly.data)) {
         return SubmitStatus::kWriteFailed;
     }

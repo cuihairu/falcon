@@ -33,7 +33,13 @@ std::string S3Authenticator::sign_request(
 ) {
     // 时间戳（与调用方的 x-amz-date 头同源于 request_time）
     auto time_t = std::chrono::system_clock::to_time_t(request_time);
-    std::tm tm = *std::gmtime(&time_t);
+    // gmtime is not thread-safe (shared static buffer); use the reentrant form.
+    std::tm tm{};
+#ifdef _WIN32
+    gmtime_s(&tm, &time_t);
+#else
+    gmtime_r(&time_t, &tm);
+#endif
 
     char time_str[30];
     std::strftime(time_str, sizeof(time_str), "%Y%m%dT%H%M%SZ", &tm);
