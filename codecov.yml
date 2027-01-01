@@ -1,0 +1,105 @@
+# Codecov configuration for the "Coverage (Ubuntu)" job in
+# .github/workflows/cmake-multi-platform.yml.
+#
+# Scope (mirrors the gcovr filters in that job): first-party code the coverage
+# build compiles and tests — libs/ plus the non-Qt apps (daemon, cli, swarmd,
+# market_updater, crash_handler). apps/desktop needs Qt and is not built in
+# the coverage job; tests, third_party, examples and docs are excluded.
+#
+# Targets:
+#   - project / component status: no regression against the base commit
+#     (1% tolerance for gcov line-accounting jitter)
+#   - patch status: new and changed lines must be at least 80% covered
+#     (CLAUDE.md: 核心库 >= 80%, 关键路径 >= 90%)
+#   - module targets from CLAUDE.md (core 80%, protocols 70%, CLI/Daemon 60%)
+#     are tracked per component on the dashboard; the component statuses stay
+#     at "auto" so a new module does not fail on day one — tighten them to
+#     fixed floors once the component baselines are stable.
+
+coverage:
+  precision: 2
+  round: down
+  range: "60...95"
+
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 1%
+        informational: false
+    patch:
+      default:
+        target: 80%
+        threshold: 0%
+        informational: false
+
+  ignore:
+    - "**/tests/**"
+    - "**/build/**"
+    - "third_party/**"
+    - "examples/**"
+    - "docs/**"
+    - "apps/desktop/**"
+    - "apps/browser_extension/**"
+    - "apps/browser_extension_tests/**"
+
+comment:
+  layout: "reach,diff,flags,components"
+  behavior: default
+  require_changes: false
+
+component_management:
+  default_rules:
+    statuses:
+      - type: project
+        target: auto
+        threshold: 1%
+  individual_components:
+    - component_id: core
+      name: core
+      paths:
+        - "libs/core/**"
+    - component_id: protocols
+      name: protocols
+      paths:
+        - "libs/protocols/**"
+    - component_id: storage
+      name: storage
+      paths:
+        - "libs/storage/**"
+    - component_id: drives
+      name: drives
+      paths:
+        - "libs/drives/**"
+    - component_id: media
+      name: media
+      paths:
+        - "libs/media/**"
+    - component_id: connects
+      name: connects
+      paths:
+        - "libs/connects/**"
+    - component_id: common
+      name: common
+      paths:
+        - "libs/common/**"
+    - component_id: scheduler
+      name: scheduler
+      paths:
+        - "libs/scheduler/**"
+    - component_id: download
+      name: download
+      paths:
+        - "libs/download/**"
+    - component_id: task_files
+      name: task_files
+      paths:
+        - "libs/task_files/**"
+    - component_id: apps
+      name: apps
+      paths:
+        - "apps/daemon/**"
+        - "apps/cli/**"
+        - "apps/swarmd/**"
+        - "apps/market_updater/**"
+        - "apps/crash_handler/**"

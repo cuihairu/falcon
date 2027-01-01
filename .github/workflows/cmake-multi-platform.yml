@@ -550,18 +550,27 @@ jobs:
         working-directory: ${{ github.workspace }}/build-coverage
         run: ctest --build-config Debug --output-on-failure --timeout 120
 
-      # 口径与本地铁账一致（gcovr 8.6 + merge flag + 只扫 libs/）：
-      # 缺 --merge-mode-functions 时 gcc 15 行归属差异会使合并直接抛异常，
-      # 旧配置在 continue-on-error 掩护下产出残缺 coverage.xml（Codecov
-      # 曾显示 89% 的虚假口径）。CLI/daemon 打开使口径覆盖全部包
-      # （desktop 无 Qt 环境保持 OFF，与本地铁账一致）
+      # Coverage scope (mirrored by codecov.yml components): first-party code
+      # built by this job — libs/ plus the non-Qt apps. apps/desktop needs Qt
+      # and stays OFF here; tests, third_party, examples and docs are excluded.
+      # Relative filters are relative to this working directory (build-coverage),
+      # hence the "../" prefix. 缺 --merge-mode-functions 时 gcc 15 行归属差异
+      # 会使合并直接抛异常（旧配置曾产出残缺 coverage.xml，Codecov 显示 89%
+      # 的虚假口径）。
       - name: Generate coverage (gcovr)
         timeout-minutes: 10
         working-directory: ${{ github.workspace }}/build-coverage
         run: |
           gcovr -r ${{ github.workspace }} \
             --filter '../libs/' \
-            -e '.*/tests/.*' \
+            --filter '../apps/daemon/' \
+            --filter '../apps/cli/' \
+            --filter '../apps/swarmd/' \
+            --filter '../apps/market_updater/' \
+            --filter '../apps/crash_handler/' \
+            --exclude '.*/tests/.*' \
+            --exclude '.*/third_party/.*' \
+            --exclude '.*/examples/.*' \
             --merge-mode-functions=merge-use-line-min \
             --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
             --xml-pretty -o coverage.xml

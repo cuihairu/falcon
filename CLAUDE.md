@@ -243,6 +243,7 @@ cmake --build build --target falcon-cli
 - 关键路径（下载逻辑、插件加载）：≥ 90%
 - 协议插件：≥ 70%（依赖外部服务的部分可 mock）
 - CLI/Daemon：≥ 60%（UI 逻辑除外）
+- CI 口径（`Coverage (Ubuntu)` + 根 `codecov.yml`）：量 `libs/` 与非 Qt 应用（daemon/cli/swarmd/market_updater/crash_handler；desktop 不编）；项目/组件状态按基线 no-regression（阈值 1%），patch 目标 80%，每模块一个 Codecov component 便于看各库单列数字
 
 ### 测试分类
 1. **单元测试** (`libs/*/tests/unit/`)

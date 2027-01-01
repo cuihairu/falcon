@@ -217,8 +217,10 @@ cmake -B build-cov -S . -DFALCON_ENABLE_COVERAGE=ON -DFALCON_BUILD_TESTS=ON
 cmake --build build-cov
 ctest --test-dir build-cov --output-on-failure
 
-# Generate a report with gcovr (installed separately)
-gcovr -r . --filter 'libs/' build-cov
+# Generate a report with gcovr (installed separately); scope matches the CI
+# coverage job (libs/ + non-Qt apps, tests excluded)
+gcovr -r . --filter 'libs/' --filter 'apps/daemon/' --filter 'apps/cli/' \
+      --filter 'apps/swarmd/' --exclude '.*/tests/.*' build-cov
 ```
 
 ### Pre-Submission Checks
