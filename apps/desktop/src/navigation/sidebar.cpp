@@ -92,9 +92,12 @@ void SideBar::setup_ui()
     auto* downloads = add_section("downloads", tr("我的下载"), true);
     add_item(downloads, "download-card", tr("下载任务"), Id::Download, &SideBar::downloadingTabClicked);
     add_item(downloads, "completed", tr("已完成"), Id::CheckCircle, &SideBar::completedTabClicked);
-    // ui-next 屏6：内置资源管理器，与「已完成」同批文件的资源视角
-    add_item(downloads, "my-library", tr("我的资源"), Id::Folder);
-    add_item(downloads, "recycle", tr("回收站"), Id::Trash, &SideBar::trashClicked);
+
+    // Asset view is a first-level group beside the download task flow.
+    auto* resources = add_section("resources", tr("我的资源"), true);
+    add_item(resources, "my-library", tr("全部资源"), Id::Folder);
+    add_item(resources, "cinema", tr("片库海报墙"), Id::Play);
+
     auto* uploads = add_section("uploads", tr("我的上传"), true);
     add_item(uploads, "uploading", tr("上传任务"), Id::Upload, &SideBar::sharingTabClicked);
     add_item(uploads, "upload-history", tr("上传历史"), Id::History);
@@ -114,8 +117,8 @@ void SideBar::setup_ui()
     device_group_->setObjectName("sideBarDeviceGroup");
     add_item(device_group_, "nearby", tr("附近设备"), Id::Nearby);
     add_item(device_group_, "lan-resources", tr("局域网资源"), Id::Server);
-    add_item(device_group_, "cross-device", tr("跨设备"), Id::Devices, &SideBar::crossDeviceClicked);
-    add_item(device_group_, "nas-nodes", tr("我的设备"), Id::Server, &SideBar::nasNodesClicked);
+    add_item(device_group_, "cross-device", tr("配对与同步"), Id::Devices, &SideBar::crossDeviceClicked);
+    add_item(device_group_, "nas-nodes", tr("存储节点"), Id::Server, &SideBar::nasNodesClicked);
 
     // ui-next 分组顺序：我的账号 → 我的主页 → 我的关注 → 我的收藏 → 消息 → 我的好友
     social_group_ = add_section("social", tr("账号与社交"), false);
@@ -128,11 +131,28 @@ void SideBar::setup_ui()
     add_item(social_group_, "friends", tr("我的好友"), Id::Users, &SideBar::friendsClicked);
     set_signed_in(false);
 
+    // Utility entries stay pinned at the bottom, separated from primary navigation
+    // by a horizontal rule and from each other by a thin vertical divider.
     auto* pinned = new QWidget(this);
+    pinned->setObjectName("sideBarPinned");
     auto* bottom = new QVBoxLayout(pinned);
-    bottom->setContentsMargins(12, 3, 12, 0);
-    bottom->setSpacing(9);
-    add_item(pinned, "settings", tr("偏好设置"), Id::Settings, &SideBar::settingsClicked);
+    bottom->setContentsMargins(12, 5, 12, 0);
+    bottom->setSpacing(8);
+    auto* pinned_row = new QWidget(pinned);
+    pinned_row->setObjectName("sideBarPinnedRow");
+    auto* pinned_layout = new QHBoxLayout(pinned_row);
+    pinned_layout->setContentsMargins(0, 0, 0, 0);
+    pinned_layout->setSpacing(2);
+    add_item(pinned_row, "recycle", tr("回收站"), Id::Trash, &SideBar::trashClicked);
+    auto* divider = new QFrame(pinned_row);
+    divider->setObjectName("sideBarPinnedDivider");
+    divider->setFrameShape(QFrame::VLine);
+    divider->setFixedSize(1, 16);
+    pinned_layout->addWidget(divider);
+    add_item(pinned_row, "settings", tr("设置"), Id::Settings, &SideBar::settingsClicked);
+    pinned_layout->setStretch(0, 1);
+    pinned_layout->setStretch(2, 1);
+    bottom->addWidget(pinned_row);
     footer_card_ = new QWidget(pinned);
     footer_card_->setObjectName("sideBarFooter");
     auto* rates = new QVBoxLayout(footer_card_);

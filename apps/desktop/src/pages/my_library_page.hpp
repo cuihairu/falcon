@@ -54,6 +54,8 @@ public:
 
     void set_local_downloads(bool enabled);
     void show_media_settings();
+    /// Switch to the embedded cinema poster wall (route "cinema").
+    void show_cinema();
     QStringList mpv_arguments(const QString& path);
 
     /// 全量任务快照（GUI 线程；内部筛 Completed 并重建列表）

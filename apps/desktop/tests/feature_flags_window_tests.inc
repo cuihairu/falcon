@@ -242,7 +242,7 @@ TEST(MainWindowFeatureFlags, NewTaskShortcutOpensAddDialogAndTrayShowsHint)
 TEST(MainWindowFeatureFlags, RelaunchKeepsGroupsHiddenAndQuitSaveIsStable)
 {
     const QStringList flagged = {
-        QStringLiteral("跨设备"), QStringLiteral("我的设备"),
+        QStringLiteral("配对与同步"), QStringLiteral("存储节点"),
         QStringLiteral("附近设备"), QStringLiteral("我的账号"),
         QStringLiteral("我的好友"), QStringLiteral("隔空传送"),
         QStringLiteral("分享组"), QStringLiteral("分享记录")};
@@ -287,7 +287,7 @@ TEST(MainWindowFeatureFlags, RelaunchKeepsGroupsHiddenAndQuitSaveIsStable)
         ASSERT_NE(sidebar, nullptr);
         EXPECT_EQ(visible_button_count(*sidebar, flagged), 0)
             << "重启后持久化的关闭态必须整组隐藏";
-        EXPECT_NE(nav_button(*sidebar, QStringLiteral("偏好设置")), nullptr);
+        EXPECT_NE(nav_button(*sidebar, QStringLiteral("设置")), nullptr);
         MainWindowTestPeer::quit(window);
     }
 }
@@ -302,7 +302,7 @@ TEST(MainWindowFeatureFlags, PersistedFlagsOffHideGroups)
     settle(window);
     falcon::desktop::SideBar* sidebar = find_sidebar_child(&window);
     ASSERT_NE(sidebar, nullptr);
-    EXPECT_EQ(nav_button(*sidebar, QStringLiteral("跨设备")), nullptr);
+    EXPECT_EQ(nav_button(*sidebar, QStringLiteral("配对与同步")), nullptr);
     EXPECT_EQ(nav_button(*sidebar, QStringLiteral("我的账号")), nullptr);
     MainWindowTestPeer::quit(window);
 }

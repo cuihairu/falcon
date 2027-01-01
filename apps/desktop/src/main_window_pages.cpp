@@ -182,6 +182,12 @@ void MainWindow::open_workspace_page(const QString& key, const QString& author, 
         content_stack_->setCurrentWidget(library_);
         return;
     }
+    if (route == QLatin1String("cinema") && my_library_page_) {
+        my_library_page_->show_cinema();
+        content_stack_->setCurrentWidget(my_library_page_);
+        side_bar_->select_page(route);
+        return;
+    }
     if (route == "messages") {
         if (!settings_page_->is_account_feature_enabled() || !account_client_->is_signed_in()) return;
         messages_->show_friends();

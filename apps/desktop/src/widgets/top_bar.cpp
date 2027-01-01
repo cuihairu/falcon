@@ -242,6 +242,7 @@ void TopBar::setup_ui()
 
     auto* new_task = new QPushButton(tr("新建下载"), this);
     new_task->setObjectName("primaryButton");
+    new_task->setProperty("topBar", true);
     new_task->setIcon(icons::themed(Id::Plus, ColorRole::AccentText));
     new_task->setIconSize(QSize(14, 14));
     new_task->setToolTip(tr("新建下载"));

@@ -81,8 +81,8 @@ void StatusBar::setup_ui()
     main_layout_->addStretch();
     shares_ = item("shares", tr("分享"), "share-management");
     shares_->setIcon(icons::themed(icons::Id::Link, icons::ColorRole::TextSecondary));
-    devices_ = item("devices", tr("我的设备"), "nas-nodes");
-    devices_->setIcon(icons::themed(icons::Id::Devices, icons::ColorRole::TextSecondary));
+    devices_ = item("devices", tr("存储节点"), "nas-nodes");
+    devices_->setIcon(icons::themed(icons::Id::Server, icons::ColorRole::TextSecondary));
     engine_ = item("engine", tr("本地引擎"), "settings-connection");
     // UIP-004: live status dot next to the engine entry, recolored by MainWindow
     // with the semantic success/danger token of the daemon connection state.

@@ -105,18 +105,7 @@ MyLibraryPage::MyLibraryPage(QWidget* parent, const QString& storage)
     auto* wall = ui::button(tr("片库海报墙"), this, "primaryButton");
     wall->setProperty("btnSm", true);
     header->addWidget(wall);
-    connect(wall, &QPushButton::clicked, this, [this] {
-        if (!cinema_) {
-            cinema_ = new CinemaPage(catalog_, this);
-            views_->addWidget(cinema_);
-            connect(cinema_, &CinemaPage::play_requested, this, &MyLibraryPage::play_requested);
-            connect(cinema_, &CinemaPage::back_requested, this, [this] {
-                views_->setCurrentIndex(0);
-                rebuild();
-            });
-        }
-        views_->setCurrentWidget(cinema_);
-    });
+    connect(wall, &QPushButton::clicked, this, &MyLibraryPage::show_cinema);
     auto* local = new QCheckBox(tr("读取本地 NFO"), this);
     local_nfo_ = local;
     local->setObjectName("libraryReadNfo");
@@ -230,6 +219,20 @@ void MyLibraryPage::show_media_settings()
 {
     MediaSettingsDialog dialog(catalog_, this);
     dialog.exec();
+}
+
+void MyLibraryPage::show_cinema()
+{
+    if (!cinema_) {
+        cinema_ = new CinemaPage(catalog_, this);
+        views_->addWidget(cinema_);
+        connect(cinema_, &CinemaPage::play_requested, this, &MyLibraryPage::play_requested);
+        connect(cinema_, &CinemaPage::back_requested, this, [this] {
+            views_->setCurrentIndex(0);
+            rebuild();
+        });
+    }
+    views_->setCurrentWidget(cinema_);
 }
 
 bool MyLibraryPage::matches(const QString& path, const QString& term) const

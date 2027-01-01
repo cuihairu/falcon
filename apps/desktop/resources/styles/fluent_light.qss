@@ -136,6 +136,13 @@ QPushButton#primaryButton[btnSm="true"] {
     font-size: {{font_secondary}}px;
 }
 
+/* Compact top-bar primary action matches prototype #newBtn. */
+QPushButton#primaryButton[topBar="true"] {
+    border-radius: 7px;
+    padding: 5px 11px;
+    font-size: 12px;
+}
+
 /* Ghost tool button: transparent surface, light gray on hover */
 QPushButton#toolButton {
     background: transparent;
@@ -1154,10 +1161,27 @@ QLabel#sectionTag {
     max-height: 14px;
 }
 
+#sideBarPinned {
+    background: transparent;
+    border-top: 1px solid {{divider}};
+    margin-top: 8px;
+    padding-top: 8px;
+}
+
+#sideBarPinnedRow QPushButton#navTab {
+    min-height: 32px;
+    padding: 0 8px;
+    font-size: 12px;
+}
+
+QFrame#sideBarPinnedDivider {
+    background-color: {{divider}};
+    border: none;
+}
+
 #sideBarFooter {
     background: transparent;
     border: none;
-    border-top: 1px solid {{card}};
     text-align: left;
     padding: 0;
 }

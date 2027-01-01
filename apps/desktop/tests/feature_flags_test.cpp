@@ -40,6 +40,7 @@
 #include <QEvent>
 #include <QEventLoop>
 #include <QFile>
+#include <QFrame>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -124,7 +125,7 @@ TEST(SidebarFeatureFlags, SectionsExpandAndSocialRequiresLogin)
     settle(sidebar);
     EXPECT_EQ(nav_button(sidebar, "账号与社交"), nullptr);
     sidebar.select_page("nearby");
-    for (const auto& name : {"附近设备", "跨设备", "我的设备"}) EXPECT_NE(nav_button(sidebar, name), nullptr);
+    for (const auto& name : {"附近设备", "配对与同步", "存储节点"}) EXPECT_NE(nav_button(sidebar, name), nullptr);
     sidebar.set_signed_in(true);
     sidebar.select_page("messages");
     auto* header = nav_button(sidebar, "账号与社交");
@@ -171,14 +172,14 @@ TEST(SidebarFeatureFlags, GroupsHideIndependently)
     EXPECT_NE(nav_button(sidebar, "附近设备"), nullptr);
     sidebar.set_cross_device_visible(false);
     // UIP-001: prototype featDevices hides only cross-device / nas-nodes; nearby devices and group header stay
-    EXPECT_EQ(visible_button_count(sidebar, {"跨设备", "我的设备"}), 0);
+    EXPECT_EQ(visible_button_count(sidebar, {"配对与同步", "存储节点"}), 0);
     EXPECT_NE(nav_button(sidebar, "附近设备"), nullptr);
     EXPECT_EQ(visible_button_count(sidebar, {"设备与节点"}), 1);
     sidebar.select_page("lan-resources");
     EXPECT_NE(nav_button(sidebar, "局域网资源"), nullptr);
     sidebar.set_account_features_visible(true);
     EXPECT_NE(nav_button(sidebar, "消息"), nullptr);
-    EXPECT_NE(nav_button(sidebar, "偏好设置"), nullptr);
+    EXPECT_NE(nav_button(sidebar, "设置"), nullptr);
 }
 
 namespace {
@@ -1035,6 +1036,84 @@ TEST(SettingsFeatureFlags, SearchEngineGlobalSettingsControlsPersist)
     EXPECT_TRUE(settings.proxy_enabled);
     EXPECT_EQ(settings.proxy_host, "127.0.0.1");
     EXPECT_EQ(settings.proxy_port, 7890);
+}
+
+TEST(SidebarHierarchy, ResourcesGroupAndPinnedToolsMatchPrototype)
+{
+    falcon::desktop::SideBar sidebar;
+    settle(sidebar);
+
+    auto* resources_header = nav_button(sidebar, QStringLiteral("我的资源"));
+    auto* all_assets = nav_button(sidebar, QStringLiteral("全部资源"));
+    auto* cinema = nav_button(sidebar, QStringLiteral("片库海报墙"));
+    auto* downloads = nav_button(sidebar, QStringLiteral("下载任务"));
+    auto* completed = nav_button(sidebar, QStringLiteral("已完成"));
+    ASSERT_NE(resources_header, nullptr);
+    ASSERT_NE(all_assets, nullptr);
+    ASSERT_NE(cinema, nullptr);
+    ASSERT_NE(downloads, nullptr);
+    ASSERT_NE(completed, nullptr);
+    EXPECT_EQ(all_assets->parentWidget(), cinema->parentWidget());
+    EXPECT_NE(all_assets->parentWidget(), downloads->parentWidget());
+    EXPECT_GT(all_assets->mapTo(&sidebar, QPoint()).y(),
+              resources_header->mapTo(&sidebar, QPoint()).y());
+
+    auto* pinned = sidebar.findChild<QWidget*>(QStringLiteral("sideBarPinned"));
+    auto* row = sidebar.findChild<QWidget*>(QStringLiteral("sideBarPinnedRow"));
+    auto* divider = sidebar.findChild<QFrame*>(QStringLiteral("sideBarPinnedDivider"));
+    ASSERT_NE(pinned, nullptr);
+    ASSERT_NE(row, nullptr);
+    ASSERT_NE(divider, nullptr);
+    auto* recycle = nav_button(sidebar, QStringLiteral("回收站"));
+    auto* settings = nav_button(sidebar, QStringLiteral("设置"));
+    ASSERT_NE(recycle, nullptr);
+    ASSERT_NE(settings, nullptr);
+    EXPECT_EQ(recycle->parentWidget(), row);
+    EXPECT_EQ(settings->parentWidget(), row);
+    ASSERT_NE(row->layout(), nullptr);
+    EXPECT_EQ(row->layout()->indexOf(divider), 1);
+    EXPECT_GT(recycle->mapTo(&sidebar, QPoint()).y(),
+              all_assets->mapTo(&sidebar, QPoint()).y());
+
+    sidebar.select_page(QStringLiteral("cross-device"));
+    EXPECT_NE(nav_button(sidebar, QStringLiteral("配对与同步")), nullptr);
+    EXPECT_NE(nav_button(sidebar, QStringLiteral("存储节点")), nullptr);
+    EXPECT_EQ(nav_button(sidebar, QStringLiteral("跨设备")), nullptr);
+    EXPECT_EQ(nav_button(sidebar, QStringLiteral("我的设备")), nullptr);
+    EXPECT_EQ(nav_button(sidebar, QStringLiteral("偏好设置")), nullptr);
+
+    int trash_count = 0;
+    int settings_count = 0;
+    QString last_route;
+    QObject::connect(&sidebar, &falcon::desktop::SideBar::trashClicked,
+                     &sidebar, [&] { ++trash_count; });
+    QObject::connect(&sidebar, &falcon::desktop::SideBar::settingsClicked,
+                     &sidebar, [&] { ++settings_count; });
+    QObject::connect(&sidebar, &falcon::desktop::SideBar::pageRequested,
+                     &sidebar, [&](const QString& key) { last_route = key; });
+    recycle->click();
+    settings->click();
+    cinema->click();
+    EXPECT_EQ(trash_count, 1);
+    EXPECT_EQ(settings_count, 1);
+    EXPECT_EQ(last_route, QStringLiteral("cinema"));
+}
+
+TEST(SidebarHierarchy, TopBarPrimaryActionUsesCompactSizing)
+{
+    falcon::desktop::TopBar bar;
+    settle(bar);
+    QPushButton* primary = nullptr;
+    for (auto* button : bar.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("新建下载")) {
+            primary = button;
+            break;
+        }
+    }
+    ASSERT_NE(primary, nullptr);
+    EXPECT_EQ(primary->objectName(), QStringLiteral("primaryButton"));
+    EXPECT_EQ(primary->property("topBar").toBool(), true);
+    EXPECT_EQ(primary->iconSize(), QSize(14, 14));
 }
 
 #include "feature_flags_window_tests.inc"

@@ -95,11 +95,11 @@
   emptyDemo.checked=new URLSearchParams(location.search).get('empty')==='1';
   let transfers, planFilter = '', detailTab = 0;
   const sampleTasks = [
-    {name:'ubuntu-24.04.3-desktop-amd64.iso', size:'5.7 GB', speed:10.7, progress:57, origin:1949.4, p2p:1299.6, state:'下载中', src:{mirror:3,peer:7,dht:2}},
-    {name:'fedora-workstation-live.x86_64.iso', size:'2.7 GB', speed:3.9, progress:35, origin:189, p2p:756, state:'下载中', src:{mirror:1,peer:4,dht:1}},
-    {name:'movie-2026.mkv', size:'4.2 GB', speed:8.2, progress:41, origin:1200, p2p:522, state:'下载中', src:{mirror:2,peer:5,dht:1}, playable:'38:12'},
-    {name:'source-code.tar.gz', size:'463.5 MB', speed:0, progress:72, origin:333.72, p2p:0, state:'已暂停', ai:'Claude Desktop'},
-    {name:'season-01.m3u8', size:'743.9 MB', speed:0, progress:12, origin:89.268, p2p:0, state:'失败',failure:'timeout'}
+    {name:'ubuntu-24.04.3-desktop-amd64.iso', size:'5.7 GB', speed:10.7, progress:57, origin:1949.4, p2p:1299.6, state:'下载中', src:{mirror:3,peer:7,dht:2}, url:'https://releases.ubuntu.com/24.04/ubuntu-24.04.3-desktop-amd64.iso', directory:'/home/cui/Downloads'},
+    {name:'fedora-workstation-live.x86_64.iso', size:'2.7 GB', speed:3.9, progress:35, origin:189, p2p:756, state:'下载中', src:{mirror:1,peer:4,dht:1}, url:'https://download.fedoraproject.org/pub/fedora/linux/releases/40/Workstation/x86_64/iso/Fedora-Workstation-Live-x86_64-40-1.14.iso', directory:'/home/cui/Downloads'},
+    {name:'movie-2026.mkv', size:'4.2 GB', speed:8.2, progress:41, origin:1200, p2p:522, state:'下载中', src:{mirror:2,peer:5,dht:1}, playable:'38:12', url:'magnet:?xt=urn:btih:8f3d19c07a4b2e65d1c0f9a23b7e4815c9d0a3f2&dn=movie-2026.mkv', directory:'/home/cui/Downloads/片库'},
+    {name:'source-code.tar.gz', size:'463.5 MB', speed:0, progress:72, origin:333.72, p2p:0, state:'已暂停', ai:'Claude Desktop', url:'https://example.com/releases/source-code.tar.gz', directory:'/home/cui/Downloads'},
+    {name:'season-01.m3u8', size:'743.9 MB', speed:0, progress:12, origin:89.268, p2p:0, state:'失败',failure:'timeout', url:'https://cdn.example.com/hls/season-01.m3u8', directory:'/home/cui/Downloads/片库'}
   ];
   let view = 'download-card';
   let filter = '';
@@ -376,27 +376,210 @@
     link.append(stem,suffix);
     return link;
   }
+  // Prototype-only connection fixtures derived from the selected task so the
+  // drill-down counts, volumes and speeds match its row.
+  // Real data requires extending the daemon RPC beyond count-only TaskSnapshot.
+  const kSourceHosts = {
+    'ubuntu-24.04.3-desktop-amd64.iso': [
+      ['releases.ubuntu.com/24.04/ubuntu-24.04.3-desktop-amd64.iso', '原站'],
+      ['mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/24.04/', 'CDN 镜像'],
+      ['mirrors.aliyun.com/ubuntu-releases/24.04/', 'CDN 镜像'],
+    ],
+    'fedora-workstation-live.x86_64.iso': [
+      ['download.fedoraproject.org/pub/fedora/linux/releases/40/', '原站'],
+      ['mirrors.tuna.tsinghua.edu.cn/fedora/linux/releases/40/', 'CDN 镜像'],
+    ],
+    'movie-2026.mkv': [
+      ['p2sp://node-203.0.113.18:4455/movie-2026.mkv', 'P2SP 节点'],
+      ['p2sp://node-198.51.100.62:4455/movie-2026.mkv', 'P2SP 节点'],
+    ],
+  };
+  const kPeerFixtures = [
+    ['203.0.113.42:6881', 'qBittorrent 4.6', 'DHT'],
+    ['198.51.100.17:51413', 'Transmission 4.0', 'PEX'],
+    ['192.0.2.88:6889', 'libtorrent 2.0', 'Tracker'],
+    ['203.0.113.96:6885', 'Falcon 0.1', '手动'],
+    ['198.51.100.203:6883', 'aria2 1.37', 'PEX'],
+  ];
+  const kDiscoveryFixtures = [
+    ['router.bittorrent.com:6881', 'Tracker', '2 秒前', '42', '正常'],
+    ['dht.libtorrent.org:25401', 'DHT 引导', '5 秒前', '118', '正常'],
+    ['203.0.113.9:6881', 'DHT 节点', '8 秒前', '26', '正常'],
+    ['tracker.opensource.example:80', 'Tracker', '超时', '—', '不可达'],
+  ];
+  function connectionSamplesFor(t) {
+    const src = t.src || {mirror:0, peer:0, dht:0};
+    const live = t.live || 0;
+    const origin = t.origin || 0;
+    const p2p = t.p2p || 0;
+    const hosts = kSourceHosts[t.name] || [[t.url || 'https://example.com/' + t.name, '原站']];
+    const mirrorCount = Math.min(Math.max(src.mirror, 1), hosts.length);
+    const totalShards = Math.max(1, Math.round((origin + p2p) / 24));
+    const doneShards = Math.round(totalShards * (t.progress || 0) / 100);
+    const mirrorRows = hosts.slice(0, mirrorCount).map(([host, type], i) => {
+      const share = i === 0 ? 0.6 : 0.4 / Math.max(1, mirrorCount - 1);
+      return [
+        host, type,
+        Math.round(doneShards * share) + ' / ' + totalShards,
+        formatVolume((origin + p2p) * share),
+        formatSpeed(live * share),
+        (12 + i * 23) + ' ms',
+        i === mirrorCount - 1 && mirrorCount > 1 ? '备用' : '正常',
+      ];
+    });
+    const peerCount = Math.min(Math.max(src.peer, 1), kPeerFixtures.length);
+    const peerRows = kPeerFixtures.slice(0, peerCount).map(([addr, client, from], i) => {
+      const share = 1 / peerCount;
+      return [
+        addr, client, from,
+        formatSpeed(live * share * 0.85),
+        formatSpeed(Math.max(0.02, live * share * 0.01)),
+        i === peerCount - 1 ? '握手' : '下载中',
+      ];
+    });
+    const dhtRows = kDiscoveryFixtures.slice(
+      0, Math.min(Math.max(src.dht, 1), kDiscoveryFixtures.length));
+    return {
+      mirror: {
+        title: '镜像与来源明细',
+        columns: ['来源地址', '类型', '分片', '已贡献', '速率', '延迟', '状态'],
+        rows: mirrorRows,
+        note: '分片与贡献量按本任务的 ' + formatVolume(origin + p2p) +
+              ' 计算；真实数据复用 DLX-004 多来源贡献计量。',
+      },
+      peer: {
+        title: 'Peer 连接明细',
+        columns: ['IP:端口', '客户端', '来源', '下载', '上传', '状态'],
+        rows: peerRows,
+        note: '速率按本任务 ' + formatSpeed(live) +
+              ' 分摊演示；真实数据由 libtorrent get_peer_info 提供。',
+      },
+      dht: {
+        title: 'DHT 与发现节点',
+        columns: ['节点 / 追踪器', '类型', '最后响应', '节点数', '状态'],
+        rows: dhtRows,
+        note: 'DHT 为路由表节点、Tracker 为追踪服务器；私有模式下自动关闭。',
+      },
+    };
+  }
+  let connectionOrigin = null;
+  function closeConnectionDetail() {
+    if (connectionOrigin === 'list') {
+      connectionOrigin = null;
+      back();
+      return;
+    }
+    connectionOrigin = null;
+    $('#detailConnections').hidden = true;
+    $('#detailMain').hidden = false;
+    $('#detailModal').classList.remove('wide');
+  }
+  function openConnectionDetail(t, kind, origin) {
+    const spec = connectionSamplesFor(t)[kind];
+    if (!spec) return;
+    connectionOrigin = origin || 'detail';
+    $('#detailMain').hidden = true;
+    const box = $('#detailConnections');
+    box.hidden = false;
+    $('#detailModal').classList.add('wide');
+    box.replaceChildren();
+    const head = document.createElement('div');
+    head.className = 'conn-detail-head';
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'btn sm';
+    backBtn.textContent = connectionOrigin === 'list' ? '← 返回列表' : '← 返回详情';
+    backBtn.addEventListener('click', closeConnectionDetail);
+    const title = document.createElement('h3');
+    title.textContent = spec.title;
+    head.append(backBtn, title);
+    box.append(head);
+    const sub = document.createElement('p');
+    sub.className = 'sub';
+    sub.textContent = t.name + ' · 原型演示数据 · 真实数据需后端扩展连接明细 RPC';
+    box.append(sub);
+    const table = document.createElement('table');
+    table.className = 'tbl conn-tbl';
+    const thead = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    for (const col of spec.columns) {
+      const th = document.createElement('th');
+      th.textContent = col;
+      headerRow.append(th);
+    }
+    thead.append(headerRow);
+    const tbody = document.createElement('tbody');
+    for (const cells of spec.rows) {
+      const tr = document.createElement('tr');
+      for (const cell of cells) {
+        const td = document.createElement('td');
+        td.textContent = cell;
+        tr.append(td);
+      }
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    box.append(table);
+    const note = document.createElement('p');
+    note.className = 'detail-note muted tiny';
+    note.textContent = spec.note;
+    box.append(note);
+  }
   function renderDetail(t){
     const detail=screen('task-detail');
+    connectionOrigin=null;
+    $('#detailMain').hidden=false;
+    $('#detailConnections').hidden=true;
+    $('#detailModal').classList.remove('wide');
     $('#detailName').textContent=t.name;
     $('#detailStatus').textContent=[t.state,t.progress+'%',t.live&&!blocked()?formatSpeed(t.live):'',eta(t)&&!blocked()?eta(t):'',failureFor(t)?.reason].filter(Boolean).join(' · ');
     $('#detailProgress').style.width=t.progress+'%';
     const fields=$('#taskFields');
     fields.replaceChildren();
     const source=t.src;
+    const active=t.state==='下载中'&&source&&!blocked();
     for(const [label,value] of [
       ['文件大小',t.size==='待获取'?'等待元数据':t.size],
       ['已下载',formatVolume((t.origin||0)+(t.p2p||0))],
       ['保存路径',(t.directory||'/home/Downloads').replace(/\/$/,'')+'/'+t.name],
       ['下载链接',t.url||'未记录'],
-      ['连接来源',t.state==='下载中'&&source&&!blocked()?'镜像 '+source.mirror+' / Peer '+source.peer+' / DHT '+source.dht:'暂无活动连接'],
+      ['连接来源',''],
       ...(t.completedAt?[['完成时间',t.completedAt]]:[]),['校验','未设置'],['创建渠道',t.ai?'AI · '+t.ai:'手动添加']
     ]){
       const row=document.createElement('div');
       const key=document.createElement('span');
       key.className='muted tiny';key.textContent=label;
-      const val=document.createElement('b');val.textContent=value;
-      row.append(key,val);fields.append(row);
+      if(label==='连接来源'){
+        const chips=document.createElement('div');
+        chips.className='conn-chips';
+        for(const [kind,text,count] of [
+          ['mirror','镜像',source?source.mirror:0],
+          ['peer','Peer',source?source.peer:0],
+          ['dht','DHT',source?source.dht:0],
+        ]){
+          const chip=document.createElement('button');
+          chip.type='button';
+          chip.className='conn-chip';
+          chip.dataset.kind=kind;
+          chip.textContent=text+' '+count;
+          chip.disabled=!active||!count;
+          chip.title=!active?'仅下载中任务可查看活动连接'
+                    :!count?'当前无'+text+'连接'
+                    :'查看'+text+'明细（原型演示）';
+          chip.addEventListener('click',()=>openConnectionDetail(t,kind));
+          chips.append(chip);
+        }
+        row.append(key,chips);
+        if(!active){
+          const hint=document.createElement('span');
+          hint.className='muted tiny';hint.textContent='暂无活动连接';
+          row.append(hint);
+        }
+      } else {
+        const val=document.createElement('b');val.textContent=value;
+        row.append(key,val);
+      }
+      fields.append(row);
     }
     $('[data-go="mcp-activity"]',detail).hidden=!t.ai;
     $('.m-foot button[title]',detail).hidden=t.state==='已完成';
@@ -474,7 +657,6 @@
         const progress = '<div class="progress"><i style="width:'+t.progress+'%"></i></div>';
         const badge = '<span class="tag '+(t.state==='失败'?'err':t.state==='已暂停'?'gray':'info')+'">'+t.state+'</span>';
         const aiBadge = t.ai ? '<span class="tag ai" title="由 '+t.ai+' 通过 MCP 创建">AI · '+t.ai+'</span>' : '';
-        const srcInfo = t.state==='下载中'&&!blocked()&&t.live&&t.src ? (t.src.mirror+t.src.peer+t.src.dht)+' 连接 · 镜像 '+t.src.mirror+' / Peer '+t.src.peer+' / DHT '+t.src.dht : '';
         const playBtn = t.playable ? '<button type="button" class="btn sm play-btn" title="边下边播 · 已缓冲到 '+t.playable+'"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button>' : '';
         const meter='<div class="task-meta"><b>'+t.progress+'%</b><span>'+volume+'</span></div>'+progress;
         const timing='<div class="timing">'+speed+'<small>'+remaining+'</small></div>';
@@ -491,7 +673,30 @@
         info.append(sourceButton(t));
         if(t.device||t.hold)info.append(document.createTextNode([t.device,t.hold].filter(Boolean).join(' · ')));
         if(t.ai)info.insertAdjacentHTML('beforeend',aiBadge);
-        if(srcInfo)info.append(srcInfo);
+        if(t.state==='下载中'&&!blocked()&&t.live&&t.src){
+          const inline=document.createElement('span');
+          inline.className='conn-inline';
+          inline.append(document.createTextNode((t.src.mirror+t.src.peer+t.src.dht)+' 连接 · '));
+          for(const [kind,text,count] of [
+            ['mirror','镜像',t.src.mirror],
+            ['peer','Peer',t.src.peer],
+            ['dht','DHT',t.src.dht],
+          ]){
+            const chip=document.createElement('button');
+            chip.type='button';
+            chip.className='conn-chip conn-chip-inline';
+            chip.textContent=text+' '+count;
+            chip.title='查看'+text+'明细（原型演示）';
+            chip.addEventListener('click',e=>{
+              e.stopPropagation();
+              detailTask=t;
+              showScreen('task-detail');
+              openConnectionDetail(t,kind,'list');
+            });
+            inline.append(chip);
+          }
+          info.append(inline);
+        }
         if(t.state==='失败'){
           const error=button(failureFor(t).reason,()=>taskMenu(t),'failure-note');
           error.title='查看错误与恢复方式';
@@ -1003,7 +1208,7 @@
   }
   const general=category('常规','<div class="setting-row">启动时打开<select class="input" aria-label="启动页面"><option>下载任务</option><option>上次页面</option></select></div><div class="setting-row">关闭时最小化到托盘<button class="switch on" data-sw aria-label="关闭时最小化到托盘"></button></div><div class="setting-row"><span>在“此电脑”中显示 Falcon <small class="muted">仅 Windows · 命名空间扩展</small></span><button class="switch" data-sw aria-label="在此电脑中显示 Falcon"></button></div>');
   const features=category('功能开关','<div class="setting-row"><div class="s-label">跨设备与节点<div class="s-desc">关闭后侧栏不再显示跨设备、我的设备（NAS 与路由）与 NAS Web 管理</div></div><button id="featDevices" class="switch on" data-sw aria-label="跨设备与节点"></button></div><div class="setting-row"><div class="s-label">账号与分享<div class="s-desc">关闭后侧栏不再显示账号、好友、隔空传送、分享组与分享记录</div></div><button id="featAccount" class="switch on" data-sw aria-label="账号与分享"></button></div>');
-  const storage=category('存储','<div class="setting-row">管理存储节点<button class="btn sm" data-go="nas-nodes">设备与节点</button></div>');
+  const storage=category('存储','<div class="setting-row">管理存储节点<button class="btn sm" data-go="nas-nodes">存储节点</button></div>');
   const folder=$('.setting-row',original[2]);
   $('h3',storage).after(folder);
   const notification=category('通知','<div class="setting-row">下载完成提醒<button id="notifyDone" data-sw class="switch on" aria-label="下载完成提醒"></button></div><div class="setting-row">错误提醒<button class="switch on" data-sw aria-label="错误提醒"></button></div><div class="setting-row">提示音<button class="switch" data-sw aria-label="提示音"></button></div><div class="setting-row">下载完成后动作<select class="input" aria-label="下载完成后动作"><option>仅显示通知</option><option>打开文件</option><option>打开所在文件夹</option></select></div><div class="setting-row">前台时仅应用内提醒<button class="switch on" data-sw aria-label="前台时仅应用内提醒"></button></div><p class="muted">应用在前台不打扰；后台或最小化到托盘时走系统通知（Windows 右下角 / macOS 通知中心 / Linux 由桌面环境决定）。样式见「通知（Toast）」屏。</p>');
@@ -1142,7 +1347,7 @@
     const cases={
       offline:['引擎已断开 · 正在显示上次的任务快照','重新连接',resetScenario],
       disk:['默认磁盘空间不足 · 新任务需要其他保存位置','更换目录',()=>chooseFolder(directory)],
-      denied:['当前设备没有任务控制权限 · 仅可查看','查看设备',()=>showScreen('cross-device')],
+      denied:['当前设备没有任务控制权限 · 仅可查看','查看节点',()=>showScreen('nas-nodes')],
       sendFailed:['设备发送失败 · 接收方已离线','查看任务',()=>$('.nav-item[data-screen="uploading"]').click()],
       done:['下载完成 · linuxmint-22-cinnamon.iso','查看文件',()=>{
         if(emptyDemo.checked)previewCompleted(completedRows.filter(row=>row.cells[0].textContent==='linuxmint-22-cinnamon.iso'));
@@ -1386,7 +1591,7 @@
       $('strong',row).textContent=$('strong',cards[i+1]).textContent;
     });
   });
-  function back() { showScreen(previous.pop() || view, false); }
+  function back() { if (connectionOrigin) { closeConnectionDetail(); return; } showScreen(previous.pop() || view, false); }
   all('[data-back],.m-foot button').forEach(b=>{
     if (b.hasAttribute('data-back') || b.textContent==='取消' && !b.dataset.go) b.onclick = back;
   });
@@ -2083,8 +2288,15 @@
     }
     const rows=all('.lib-row',page);
     const empty=document.createElement('p');
-    empty.textContent='没有匹配的资源 ';
-    empty.append(button('清除筛选',()=>{search.value='';cats.firstChild.click();}));
+    const emptyText=document.createElement('span');
+    const toggles = $('#libSourceToggles', page);
+    const resetFilters=()=>{
+      search.value='';
+      all('[data-source]',toggles).forEach(b=>b.classList.add('on'));
+      all('button',cats).forEach(x=>x.setAttribute('aria-pressed',String(x===cats.firstChild)));
+      apply();
+    };
+    empty.append(emptyText,button('清除筛选',resetFilters));
     $('#libRows').after(empty);
     cats.replaceChildren();
     for(const label of ['全部',...new Set(rows.map(r=>r.dataset.cat))]){
@@ -2095,15 +2307,19 @@
     }
     function apply(){
       const cat=$('[aria-pressed=true]',cats).dataset.cat;
-      const found=rows.filter(r=>matches($('b',r).textContent,search.value));
+      const enabled=new Set(all('[data-source].on',toggles).map(b=>b.dataset.source));
+      const visible=rows.filter(r=>enabled.has(r.dataset.source||'local'));
+      const found=visible.filter(r=>matches($('b',r).textContent,search.value));
       const inCategory=(r,key)=>key==='全部'||r.dataset.cat===key;
       for(const tab of cats.children){
         tab.textContent=tab.dataset.cat+' '+found.filter(r=>inCategory(r,tab.dataset.cat)).length;
       }
       rows.forEach(r=>r.hidden=!found.includes(r)||!inCategory(r,cat));
       empty.hidden=rows.some(r=>!r.hidden);
+      emptyText.textContent=enabled.size?'没有匹配的资源 ':'请至少开启一个资源来源 ';
     }
     apply();
+    all('[data-source]',toggles).forEach(btn=>btn.addEventListener('click',apply));
     all('button', cats).forEach(b => b.onclick = () => {
       all('button', cats).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
       apply();

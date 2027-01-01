@@ -130,7 +130,7 @@
 
       </div>
     </div>
-    <button class="btn primary" id="newBtn" data-go="add-task"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-plus"/></svg>新建下载</button>
+    <button class="btn primary" id="newBtn" data-go="add-task"><svg viewBox="0 0 24 24" class="ico"><use href="#i-plus"/></svg>新建下载</button>
 
     <div class="spacer"></div>
 
@@ -155,10 +155,13 @@
         <div class="nav-item" data-screen="completed"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg>已完成</div>
         <div class="nav-item" data-screen="queue-plan"><svg class="ico" viewBox="0 0 24 24"><use href="#i-history"/></svg>队列与计划</div>
         <div class="nav-item" data-screen="auto-import"><svg class="ico" viewBox="0 0 24 24"><use href="#i-bolt"/></svg>自动下载</div>
-        <div class="nav-item" data-screen="my-library"><svg viewBox="0 0 24 24" class="ico"><use href="#i-folder"/></svg>我的资源</div>
-        <div class="nav-item" data-screen="recycle"><svg viewBox="0 0 24 24" class="ico"><use href="#i-trash"/></svg>回收站</div>
       </details>
-      <details class="nav-group" data-group="uploads" open>
+      <details class="nav-group" data-group="resources" open>
+        <summary class="g-title">我的资源<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
+        <div class="nav-item" data-screen="my-library"><svg viewBox="0 0 24 24" class="ico"><use href="#i-folder"/></svg>全部资源</div>
+        <div class="nav-item" data-screen="cinema"><svg viewBox="0 0 24 24" class="ico"><use href="#i-play"/></svg>片库海报墙</div>
+      </details>
+      <details class="nav-group" data-group="uploads">
         <summary class="g-title">我的上传<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item" data-screen="uploading"><svg viewBox="0 0 24 24" class="ico"><use href="#i-upload"/></svg>上传任务<span id="uploadBadge" class="badge"></span></div>
         <div class="nav-item" data-screen="upload-history"><svg viewBox="0 0 24 24" class="ico"><use href="#i-history"/></svg>上传历史</div>
@@ -179,8 +182,8 @@
       <details class="nav-group" data-group="devices">
         <summary class="g-title">设备与节点<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item" data-screen="nearby"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8 8a5.7 5.7 0 0 0 0 8m8-8a5.7 5.7 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>附近设备</div>
-        <div class="nav-item" data-screen="cross-device"><svg viewBox="0 0 24 24" class="ico"><use href="#i-devices"/></svg>跨设备</div>
-        <div class="nav-item" data-screen="nas-nodes"><svg viewBox="0 0 24 24" class="ico"><use href="#i-server"/></svg>我的设备</div>
+        <div class="nav-item" data-screen="cross-device"><svg viewBox="0 0 24 24" class="ico"><use href="#i-devices"/></svg>配对与同步</div>
+        <div class="nav-item" data-screen="nas-nodes"><svg viewBox="0 0 24 24" class="ico"><use href="#i-server"/></svg>存储节点</div>
       </details>
       <details class="nav-group" data-group="social" hidden>
         <summary class="g-title">账号与社交<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
@@ -192,10 +195,16 @@
         <div class="nav-item" data-screen="friends"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>我的好友</div>
       </details>
       </nav>
-      <div class="nav-item" data-screen="settings"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>偏好设置</div>
-      <div id="sideRates" role="group" aria-label="实时传输速度">
-        <button id="sideDown"><svg viewBox="0 0 24 24" class="ico"><use href="#i-download"/></svg>下载<b></b></button>
-        <button id="sideUp"><svg viewBox="0 0 24 24" class="ico"><use href="#i-upload"/></svg>上传<b></b></button>
+      <div class="side-pinned">
+        <div class="side-pinned-row">
+          <div class="nav-item" data-screen="recycle"><svg viewBox="0 0 24 24" class="ico"><use href="#i-trash"/></svg>回收站</div>
+          <span class="side-pinned-divider" aria-hidden="true"></span>
+          <div class="nav-item" data-screen="settings"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>设置</div>
+        </div>
+        <div id="sideRates" role="group" aria-label="实时传输速度">
+          <button id="sideDown"><svg viewBox="0 0 24 24" class="ico"><use href="#i-download"/></svg>下载<b></b></button>
+          <button id="sideUp"><svg viewBox="0 0 24 24" class="ico"><use href="#i-upload"/></svg>上传<b></b></button>
+        </div>
       </div>
     </aside>
 
@@ -301,11 +310,14 @@
         <div class="page-head"><div><h1>文件详情</h1></div></div>
         <div class="modal-demo">
           <div class="modal-backdrop"></div>
-          <div class="modal">
-            <h3 id="detailName"></h3>
-            <p id="detailStatus"></p>
-            <div class="progress"><i id="detailProgress"></i></div>
-            <div id="detailTabs" class="dx"></div><div id="detailExtra" class="dx"></div><div class="detail-grid" id="taskFields"></div>
+          <div class="modal" id="detailModal">
+            <div id="detailMain">
+              <h3 id="detailName"></h3>
+              <p id="detailStatus"></p>
+              <div class="progress"><i id="detailProgress"></i></div>
+              <div id="detailTabs" class="dx"></div><div id="detailExtra" class="dx"></div><div class="detail-grid" id="taskFields"></div>
+            </div>
+            <div id="detailConnections" class="dx" hidden></div>
             <div class="m-foot"><button class="btn" data-go="mcp-activity">查看 AI 调用记录</button><button class="btn" disabled title="下载完成后可上传">添加到云盘</button><button class="btn" data-back>关闭</button></div>
           </div>
         </div>
@@ -349,19 +361,30 @@
           <div><h1>我的资源</h1></div><button class="btn primary" data-go="cinema">片库海报墙</button>
           <div class="spacer"></div><input class="input" type="search" placeholder="搜索资源" aria-label="搜索资源" id="libSearch">
         </div>
+        <div class="section-card lib-sources">
+          <div class="row"><h3>资源来源</h3><div class="spacer"></div><span class="muted tiny">汇总已接入来源的轻量索引，不同步文件本体</span></div>
+          <div class="source-toggles" id="libSourceToggles">
+            <div class="setting-row"><div class="s-label">本机已完成<div class="s-desc">本机下载目录中的文件</div></div><button class="switch on" data-sw data-source="local" aria-label="本机已完成"></button></div>
+            <div class="setting-row"><div class="s-label">片库海报墙<div class="s-desc">影片、季集与手工资料</div></div><button class="switch on" data-sw data-source="cinema" aria-label="片库海报墙"></button></div>
+            <div class="setting-row"><div class="s-label">云盘空间<div class="s-desc">云端文件索引<button class="btn sm ghost" data-go="cloud">接入</button></div></div><button class="switch" data-sw data-source="cloud" aria-label="云盘空间"></button></div>
+            <div class="setting-row"><div class="s-label">其他存储节点<div class="s-desc">NAS 与路由上的文件索引<button class="btn sm ghost" data-go="nas-nodes">接入</button></div></div><button class="switch" data-sw data-source="devices" aria-label="其他存储节点"></button></div>
+          </div>
+        </div>
         <div class="states" id="libCats" aria-label="按类型筛选">
         </div>
         <div class="section-card">
           <div id="libRows">
-            <div class="row lib-row" data-cat="片库"><span class="ext">MKV</span><div><b>movie-2026.mkv</b><div class="muted tiny">4.2 GB · 片库 · example.com · 今天 22:31 完成</div></div><div class="spacer"></div><button class="btn sm play-btn"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
-            <div class="row lib-row" data-cat="片库"><span class="ext">MP4</span><div><b>nature-4k-s01e03.mp4</b><div class="muted tiny">1.8 GB · 片库 · 磁力链接 · 昨天 21:07 完成</div></div><div class="spacer"></div><button class="btn sm play-btn"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="true" title="取消收藏">★</button></div>
-            <div class="row lib-row" data-cat="软件库"><span class="ext">EXE</span><div><b>UGitSetup(1).exe</b><div class="muted tiny">380.9 MB · 软件库 · example.com · 今天 22:18 完成</div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
-            <div class="row lib-row" data-cat="软件库"><span class="ext">MSI</span><div><b>node-v22.12.0-x64.msi</b><div class="muted tiny">31.2 MB · 软件库 · nodejs.org · 昨天 09:42 完成</div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
-            <div class="row lib-row" data-cat="音乐"><span class="ext">FLAC</span><div><b>民谣现场合集-2025.flac</b><div class="muted tiny">412 MB · 音乐 · 资源站 · 3 天前完成</div></div><div class="spacer"></div><button class="btn sm play-btn"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
-            <div class="row lib-row" data-cat="图片"><span class="ext">PSD</span><div><b>hero-banner-v3.psd</b><div class="muted tiny">96 MB · 图片 · 云盘转存 · 2026-11-20 完成</div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="片库" data-source="cinema"><span class="ext">MKV</span><div><b>movie-2026.mkv</b><div class="muted tiny">4.2 GB · 片库 · example.com · 今天 22:31 完成</div></div><div class="spacer"></div><button class="btn sm play-btn"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="片库" data-source="cinema"><span class="ext">MP4</span><div><b>nature-4k-s01e03.mp4</b><div class="muted tiny">1.8 GB · 片库 · 磁力链接 · 昨天 21:07 完成</div></div><div class="spacer"></div><button class="btn sm play-btn"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="true" title="取消收藏">★</button></div>
+            <div class="row lib-row" data-cat="软件库" data-source="local"><span class="ext">EXE</span><div><b>UGitSetup(1).exe</b><div class="muted tiny">380.9 MB · 软件库 · example.com · 今天 22:18 完成</div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="软件库" data-source="local"><span class="ext">MSI</span><div><b>node-v22.12.0-x64.msi</b><div class="muted tiny">31.2 MB · 软件库 · nodejs.org · 昨天 09:42 完成</div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="音乐" data-source="local"><span class="ext">FLAC</span><div><b>民谣现场合集-2025.flac</b><div class="muted tiny">412 MB · 音乐 · 资源站 · 3 天前完成</div></div><div class="spacer"></div><button class="btn sm play-btn"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="图片" data-source="cloud"><span class="ext">PSD</span><div><b>hero-banner-v3.psd</b><div class="muted tiny">96 MB · 图片 · 云盘转存 · 2026-11-20 完成</div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="压缩包" data-source="devices"><span class="ext">ZIP</span><div><b>dataset-sample.zip</b><div class="muted tiny">1.2 GB · 飞牛 NAS · 书房 · /mnt/nas/share · 在线</div></div><div class="spacer"></div><button class="btn sm ghost">取回本机</button><button class="btn sm ghost">打开目录</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="压缩包" data-source="devices"><span class="ext">TAR</span><div><b>backup-2026-11.tar.gz</b><div class="muted tiny">8.4 GB · 群晖 DS220+ · 内网穿透 · 离线</div></div><div class="spacer"></div><button class="btn sm ghost" disabled>取回本机</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
           </div>
         </div>
-        <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>按类型浏览本地文件，或前往「已完成」查看下载时间和做种状态。</div></div>
+        <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>按来源与类型浏览资源；云盘与设备索引需先在对应页面接入，本页只展示轻量索引，不复制文件本体。下载时间与做种状态见「已完成」。</div></div>
       </section>
 
       <!-- ===== 资源搜索 ===== -->
@@ -480,7 +503,7 @@
       <!-- ===== 跨设备（新） ===== -->
       <section class="screen" data-screen="cross-device">
         <div class="page-head">
-          <div><h1>跨设备</h1></div>
+          <div><h1>配对与同步</h1></div>
           <div class="spacer"></div><button class="btn primary" data-go="pair-code">连接设备</button>
         </div>
 
@@ -493,26 +516,21 @@
 
         </div>
         <div class="section-card">
-        <h3>同步内容</h3>
-        <div class="setting-row">好友消息<div class="switch" data-sw title="端到端同步，不经过服务器"></div></div>
-        <div class="setting-row">下载记录<div class="switch on" data-sw></div></div>
+          <div class="row"><h3>同步内容</h3><div class="spacer"></div><span class="muted tiny">仅同步任务记录与轻量索引，不同步文件本体</span></div>
+          <div class="setting-row">下载记录<div class="switch on" data-sw title="端到端同步，不经过服务器"></div></div>
           <div class="setting-row">跨设备剪贴板<div class="switch" data-sw></div></div>
-          <details><summary>其他同步选项</summary>
-            <div class="setting-row">个人词库<div class="switch" data-sw></div></div>
-            <div class="setting-row">常用语<div class="switch" data-sw></div></div>
-          </details>
+          <div class="setting-row">任务接力<div class="switch on" data-sw></div></div>
         </div>
       </section>
 
       <!-- ===== 我的设备（新） ===== -->
       <section class="screen" data-screen="nas-nodes">
         <div class="page-head">
-          <div><h1>我的设备</h1></div>
+          <div><h1>存储节点</h1></div>
           <div class="spacer"></div><button class="btn sendNas">远程下载</button><button class="btn primary" data-go="add-node"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>添加节点</button>
         </div>
 
         <div class="node-grid">
-          <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-devices"/></svg></div><div><div class="n-name">本机 · Windows</div><div class="n-sub">当前设备 · Falcon 0.1.0</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="n-foot"><div class="spacer"></div><button class="btn sm" data-go="cross-device">配对与同步</button></div></div>
           <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">飞牛 NAS · 书房</div><div class="n-sub">fnOS · 192.168.1.20</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="caps"><span class="tag">WebDAV</span><span class="tag gray">SMB3</span><span class="tag gray">Docker</span></div><div class="n-foot"><button class="btn sm" data-go="nas-web" data-device="fnos">打开控制台</button><button class="btn sm" data-go="cloud">浏览文件</button></div></div>
           <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">OpenWrt 路由</div><div class="n-sub">iStoreOS · 192.168.1.1</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="caps"><span class="tag">LuCI</span><span class="tag gray">JSON-RPC</span><span class="tag gray">原生包</span></div><div class="n-foot"><button class="btn sm" data-go="nas-web">打开控制台</button><div class="spacer"></div><span class="muted tiny">可远程下载</span></div></div>
           <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-cloud"/></svg></div><div><div class="n-name">群晖 DS220+</div><div class="n-sub">DSM · 内网穿透</div></div><div class="right"><span class="tag warn">离线</span></div></div><div class="caps"><span class="tag gray">WebDAV</span><span class="tag gray">SFTP</span></div><div class="n-foot"><button class="btn sm">重连</button><div class="spacer"></div><button class="btn sm ghost danger">移到回收站</button></div></div>
@@ -714,7 +732,7 @@
 
       </section>
 
-      <!-- ===== 偏好设置 ===== -->
+      <!-- ===== 设置 ===== -->
       <section class="screen" data-screen="download-stats">
         <div class="page-head"><button class="btn sm" id="backToDownloads">‹ 返回下载</button><h1>下载统计</h1><div class="spacer"></div><div class="segmented" id="statsPeriod"><button class="active" data-period="7">近 7 天</button><button data-period="30">近 30 天</button></div></div>
         <div class="stats-summary-grid">
@@ -731,7 +749,7 @@
 
       <section class="screen" data-screen="settings">
         <div class="page-head">
-          <h1>偏好设置</h1><div class="spacer"></div><span class="muted">仅影响原型预览</span>
+          <h1>设置</h1><div class="spacer"></div><span class="muted">仅影响原型预览</span>
         </div>
         <div class="settings-tabs"></div>
         <div class="section-card">
@@ -1031,7 +1049,7 @@
 
       <!-- ===== 设备控制台界面 ===== -->
       <section class="screen" data-screen="nas-web">
-        <div class="page-head"><h1>设备控制台</h1><span class="muted" id="consoleTitle"></span><div class="spacer"></div><a class="btn sm" id="consoleLink" href="openwrt.html" target="_blank">独立预览 ↗</a><button class="btn sm" data-go="nas-nodes">返回我的设备</button></div>
+        <div class="page-head"><h1>设备控制台</h1><span class="muted" id="consoleTitle"></span><div class="spacer"></div><a class="btn sm" id="consoleLink" href="openwrt.html" target="_blank">独立预览 ↗</a><button class="btn sm" data-go="nas-nodes">返回存储节点</button></div>
         <iframe id="fnosConsole" class="device-console" hidden loading="lazy" data-name="飞牛 NAS · 书房 · 192.168.1.20" title="飞牛 fnOS · Falcon 下载" src="fnos.html"></iframe>
         <iframe id="routerConsole" class="device-console" data-name="OpenWrt 路由 · 192.168.1.1" loading="lazy" title="OpenWrt LuCI · Falcon 下载" src="openwrt.html"></iframe>
       </section>
@@ -1137,7 +1155,7 @@
                   <button class="xpl-item xpl-falcon" data-go="my-library" title="双击打开我的资源"><img width="16" height="16" class="brand-icon" src="falcon.svg" alt="">Falcon<span class="xpl-hint">双击打开我的资源</span></button>
                 </div>
               </div>
-              <div class="muted tiny" style="margin-top:10px">正式名称是 <b>Shell 命名空间扩展</b>（Namespace Extension）：注册到「此电脑」的入口图标，双击打开 Falcon 的<b>内置资源管理器「我的资源」</b>（本展品点击即跳该屏演示）——用户从这里点 Falcon 的意图是看文件，不是看任务。与右键菜单项（Shell 上下文菜单扩展）、桌面快捷方式是三个不同东西。由「偏好设置 → 常规 → 在"此电脑"中显示 Falcon」控制，仅 Windows。</div>
+              <div class="muted tiny" style="margin-top:10px">正式名称是 <b>Shell 命名空间扩展</b>（Namespace Extension）：注册到「此电脑」的入口图标，双击打开 Falcon 的<b>内置资源管理器「我的资源」</b>（本展品点击即跳该屏演示）——用户从这里点 Falcon 的意图是看文件，不是看任务。与右键菜单项（Shell 上下文菜单扩展）、桌面快捷方式是三个不同东西。由「设置 → 常规 → 在"此电脑"中显示 Falcon」控制，仅 Windows。</div>
             </div>
             <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>其他桌面常驻入口　<a href="linux-desktop.html">Ubuntu 等 8 种 Linux 桌面 →</a>　<a href="macos-menubar.html">macOS 菜单栏 →</a></div></div>
           </div>
@@ -1496,7 +1514,7 @@
     <button data-status="做种" title="查看做种任务"><svg class="ico" viewBox="0 0 24 24"><use href="#i-seed"/></svg>做种 <span id="seedCount"></span></button>
     <span class="spacer"></span>
     <button data-status="分享" title="管理有效分享链接"><svg class="ico" viewBox="0 0 24 24"><use href="#i-link"/></svg>分享 0</button>
-    <button data-status="在线设备" data-go="nas-nodes" title="查看在线设备（含本机）"><svg class="ico" viewBox="0 0 24 24"><use href="#i-devices"/></svg>在线设备 3</button>
+    <button data-status="存储节点" data-go="nas-nodes" title="查看 NAS 与路由节点"><svg class="ico" viewBox="0 0 24 24"><use href="#i-server"/></svg>存储节点 3</button>
     <button data-status="引擎" data-go="settings" data-anchor="connectionSettings" title="打开连接设置"><i class="live-dot"></i><span id="engineMode">远程引擎</span></button>
     <button id="statusMore" aria-label="自定义状态栏" popovertarget="statusOptions">•••</button>
     <div id="statusOptions" popover>

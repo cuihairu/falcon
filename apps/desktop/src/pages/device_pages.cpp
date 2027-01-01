@@ -114,7 +114,7 @@ QWidget* removable_node_card(icons::Id icon, const QString& name,
 CrossDevicePage::CrossDevicePage(QWidget* parent)
     : ProtoPage(parent)
 {
-    set_header(tr("跨设备"), {});
+    set_header(tr("配对与同步"), {});
     connect(add_header_button(tr("连接设备")), &QPushButton::clicked, this, &CrossDevicePage::on_pair_clicked);
     refresh();
 }
@@ -299,7 +299,7 @@ NasNodesPage::NasNodesPage(QWidget* parent,
                            ? storage_service
                            : QSharedPointer<StorageService>(new StorageService(this)))
 {
-    set_header(tr("我的设备"), {});
+    set_header(tr("存储节点"), {});
     // Only one primary header action (prototype); the web console entry is a
     // secondary button.
     connect(add_header_small_button(tr("Web 管理"), icons::Id::Globe), &QPushButton::clicked, this, &NasNodesPage::web_requested);
