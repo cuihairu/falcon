@@ -41,7 +41,7 @@ void TrashPage::setup_ui()
     table_->setObjectName("taskTable");
     table_->setColumnCount(5);
     table_->setHorizontalHeaderLabels({
-        tr("标题"),  // 原型 ui-next 列名（原「文件名」）
+        tr("标题"),  // Prototype ui-next column label (previously "文件名")
         tr("大小"),
         tr("删除时间"),
         tr("剩余"),
@@ -62,7 +62,15 @@ void TrashPage::setup_ui()
     table_->setColumnWidth(2, 145);
     table_->setColumnWidth(3, 90);
     table_->setColumnWidth(4, 170);
-    main_layout->addWidget(table_, 1);
+    // The prototype's .table-wrap hugs its rows instead of stretching to the
+    // bottom of the page. Keep the table content-sized and push any extra
+    // vertical space below the rounded border so no blank rows appear under
+    // the last entry.
+    table_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
+    main_layout->addWidget(table_, 0);
+    bottom_spacer_ = new QSpacerItem(1, 1, QSizePolicy::Minimum,
+                                     QSizePolicy::Expanding);
+    main_layout->addItem(bottom_spacer_);
 
     // Empty state.
     empty_state_ = new QWidget(this);
@@ -131,7 +139,8 @@ QWidget* TrashPage::create_page_hero()
     layout->addStretch();
 
     clear_button_ = new QPushButton(tr("清空回收站"), hero);
-    // 原型页头按钮是 .btn.sm.danger（卡面底+描边+危险字色），不是中性工具钮。
+    // Match the prototype's .btn.sm.danger (card surface, outline, danger text)
+    // instead of a neutral tool button.
     clear_button_->setObjectName("trashClearButton");
     clear_button_->setCursor(Qt::PointingHandCursor);
     clear_button_->setEnabled(false);
@@ -170,8 +179,9 @@ void TrashPage::set_entries(const std::vector<TrashEntry>& entries)
 
 void TrashPage::update_hero_description()
 {
-    // 原型页头文案「删除的任务保留 7 天，到期后自动清理。」；保留天数是
-    // 可配置项（与 remaining_text 同一设置），按实际值动态生成而不是硬编码 7。
+    // The prototype says deleted tasks are kept for 7 days; the retention period
+    // is configurable (same setting as remaining_text), so derive the text from
+    // the actual value instead of hardcoding 7.
     QSettings settings(QStringLiteral("FalconTeam"), QStringLiteral("Falcon"));
     const int days = settings.value(
                          QStringLiteral("desktop/trash_retention_days"), 7).toInt();
@@ -191,7 +201,7 @@ void TrashPage::rebuild_table()
         table_->insertRow(row);
         auto* filename_item = new QTableWidgetItem(
             QString::fromStdString(entry.file_name));
-        // 原型 .tbl .fname 首列字重 600，与下载页表格文件名一致。
+        // Prototype .tbl .fname uses font-weight 600, matching the download table.
         auto name_font = filename_item->font();
         name_font.setWeight(QFont::DemiBold);
         filename_item->setFont(name_font);
@@ -244,6 +254,10 @@ void TrashPage::rebuild_table()
     const bool empty = entries_.empty();
     table_->setVisible(!empty);
     empty_state_->setVisible(empty);
+    // The empty state owns the remaining height, while a populated table leaves
+    // the remaining space below its border as page-level whitespace.
+    bottom_spacer_->changeSize(1, 1, QSizePolicy::Minimum,
+                               empty ? QSizePolicy::Minimum : QSizePolicy::Expanding);
     clear_button_->setEnabled(!empty);
     const int days = QSettings("FalconTeam", "Falcon").value("desktop/trash_retention_days", 7).toInt();
     // Diff 18 / UIP-078: hide count label on empty list

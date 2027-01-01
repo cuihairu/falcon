@@ -1,6 +1,6 @@
 /**
  * @file trash_page.hpp
- * @brief 回收站页面：已删除任务的记录与成品文件（恢复/彻底删除/清空）
+ * @brief Trash page: deleted task records and completed files (restore/purge/clear)
  * @author Falcon Team
  * @date 2026-09-28
  */
@@ -10,6 +10,7 @@
 #include <falcon/task_files/trash_store.hpp>
 
 #include <QLabel>
+#include <QSpacerItem>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QWidget>
@@ -21,11 +22,11 @@
 namespace falcon::desktop {
 
 /**
- * @brief 回收站页面
+ * @brief Trash page
  *
- * 纯展示组件：set_entries() 全量替换条目并重建表格；操作经信号交由
- * MainWindow 转发 DownloadService（worker 线程执行，trash_changed
- * 回来后再刷新）。
+ * Presentation-only widget: set_entries() replaces the entries and rebuilds the
+ * table. Actions are forwarded via signals to MainWindow and DownloadService
+ * (executed on the worker thread; refreshed when trash_changed returns).
  */
 class TrashPage : public QWidget
 {
@@ -34,7 +35,7 @@ class TrashPage : public QWidget
 public:
     explicit TrashPage(QWidget* parent = nullptr);
 
-    /// 全量替换回收站条目并刷新显示
+    /// Replace all trash entries and refresh the view.
     void set_entries(const std::vector<TrashEntry>& entries);
     /// Inject second-confirm stub (for UIP-078 tests; default QMessageBox::warning with default No)
     void set_confirm_action_for_test(std::function<bool(const QString& prompt)> handler);
@@ -66,6 +67,7 @@ private:
     QWidget* empty_state_ = nullptr;
     QLabel* empty_icon_ = nullptr;
     QPushButton* clear_button_ = nullptr;
+    QSpacerItem* bottom_spacer_ = nullptr;
 
     std::vector<TrashEntry> entries_;
     std::function<bool(const QString&)> confirm_action_handler_;

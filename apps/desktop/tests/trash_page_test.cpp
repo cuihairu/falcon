@@ -1,20 +1,21 @@
 /**
  * @file trash_page_test.cpp
- * @brief 回收站页面控件形态回归（UI-RD-002 006-recycle 屏机器对照）
+ * @brief Trash page widget regression tests against the ui-next recycle screen
  *
- * 钉住原型 ui-next 回收站屏的契约：
- *  - 首列列名是「标题」（原型 <th>标题</th>；原「文件名」），共 5 列；
- *  - 首列条目字重 DemiBold（原型 .tbl .fname { font-weight: 600 }）；
- *  - 页头「清空回收站」是 .btn.sm.danger 形态（#trashClearButton：
- *    卡面底+描边+危险字色），不是中性工具钮；空态禁用；
- *  - 页头描述按保留天数设置动态生成（原型固定 7 天文案，生产天数可配）；
- *  - 行内「还原/彻底删除」带 entryId 属性并发出对应信号。
+ * Pins the prototype contract:
+ *  - First column header matches the prototype label, 5 columns total;
+ *  - First column item weight is DemiBold (prototype .tbl .fname font-weight 600);
+ *  - Header clear button uses .btn.sm.danger (#trashClearButton: card surface,
+ *    outline, danger text), not a neutral tool button; disabled when empty;
+ *  - Header description is derived from the configurable retention days;
+ *  - Row restore/purge buttons carry entryId and emit the matching signals.
  */
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
 #include <QFont>
+#include <QHeaderView>
 #include <QLabel>
 #include <QSettings>
 #include <QTableWidget>
@@ -28,7 +29,7 @@
 
 namespace {
 
-/// 与 MainWindow 删除路径写入的记录同构的最小条目。
+/// Minimal entry matching the record written by MainWindow's delete path.
 falcon::TrashEntry make_entry(std::uint64_t id, const char* name,
                               std::int64_t deleted_at)
 {
@@ -60,7 +61,7 @@ protected:
     void TearDown() override
     {
         page_.reset();
-        // 清掉本测试写过的保留天数键，避免跨用例污染
+        // Remove the retention key written by tests to avoid cross-case pollution.
         QSettings settings(QStringLiteral("FalconTeam"), QStringLiteral("Falcon"));
         settings.remove(QStringLiteral("desktop/trash_retention_days"));
     }
@@ -68,7 +69,7 @@ protected:
     std::unique_ptr<TrashPage> page_;
 };
 
-// 差异 14：首列列名跟随原型「标题」（下载页表格已先行改名）。
+// Diff 14: first column header follows the prototype label.
 TEST_F(TrashPageTest, FirstColumnHeaderFollowsPrototype)
 {
     auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
@@ -81,7 +82,7 @@ TEST_F(TrashPageTest, FirstColumnHeaderFollowsPrototype)
     EXPECT_EQ(table->horizontalHeaderItem(4)->text(), QStringLiteral("操作"));
 }
 
-// 原型 .tbl .fname 字重 600；与下载页表格文件名一致用 DemiBold。
+// Prototype .tbl .fname uses font-weight 600; match the download table's DemiBold.
 TEST_F(TrashPageTest, FilenameItemIsDemiBold)
 {
     page_->set_entries({make_entry(1, "old-build-v0.9.7.dmg", 0)});
@@ -93,7 +94,7 @@ TEST_F(TrashPageTest, FilenameItemIsDemiBold)
     EXPECT_EQ(item->font().weight(), QFont::DemiBold);
 }
 
-// 差异 15：页头清空按钮是 .btn.sm.danger 形态；空态禁用、有条目后启用。
+// Diff 15: header clear button uses .btn.sm.danger; disabled when empty.
 TEST_F(TrashPageTest, ClearButtonUsesDangerButtonForm)
 {
     auto* clear = page_->findChild<QPushButton*>(
@@ -109,7 +110,7 @@ TEST_F(TrashPageTest, ClearButtonUsesDangerButtonForm)
     EXPECT_TRUE(clear->isEnabled());
 }
 
-// 差异 16：页头描述按保留天数设置动态生成（天数可配，不硬编码 7）。
+// Diff 16: header description follows the configurable retention days.
 TEST_F(TrashPageTest, HeroDescriptionReflectsRetentionSetting)
 {
     auto* desc = page_->findChild<QLabel*>(QStringLiteral("heroDescription"));
@@ -129,12 +130,12 @@ TEST_F(TrashPageTest, HeroDescriptionReflectsRetentionSetting)
     EXPECT_EQ(desc->text(), QStringLiteral("删除的任务保留 7 天，到期后自动清理。"));
 }
 
-// 空态卡与表格互斥：无条目显示空态卡，有条目回到表格。
+// Empty state and table are mutually exclusive.
 TEST_F(TrashPageTest, EmptyStateTogglesWithEntries)
 {
     auto* empty = page_->findChild<QWidget*>(QStringLiteral("summaryCard"));
     ASSERT_NE(empty, nullptr);
-    // 空态卡初始隐藏，首次 set_entries 才按数据切换
+    // The empty state starts hidden and switches on the first set_entries call.
     page_->set_entries({});
     QApplication::processEvents();
     EXPECT_TRUE(empty->isVisible());
@@ -162,7 +163,31 @@ TEST_F(TrashPageTest, EmptyStateGetsMoreHeightThanPageHero)
     EXPECT_GT(empty->height(), hero->height() * 2);
 }
 
-// 行内操作钮携带 entryId 并发出对应信号（还原/彻底删除的既有契约）。
+// UI-RD-002/10: the table hugs its rows with page-level whitespace below the
+// rounded border, matching the prototype .table-wrap instead of stretching to
+// the bottom of the page.
+TEST_F(TrashPageTest, TableHugsContentWithBottomClearance)
+{
+    page_->resize(900, 700);
+    page_->set_entries({make_entry(1, "old-build-v0.9.7.dmg", 0),
+                        make_entry(2, "temp-download.tmp", 0)});
+    QApplication::processEvents();
+
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    auto* hero = page_->findChild<QWidget*>(QStringLiteral("trashPageHeader"));
+    ASSERT_NE(table, nullptr);
+    ASSERT_NE(hero, nullptr);
+    EXPECT_EQ(table->sizePolicy().verticalPolicy(), QSizePolicy::Maximum);
+    const int content_budget = hero->height()
+        + table->horizontalHeader()->height()
+        + table->rowCount() * table->verticalHeader()->defaultSectionSize() + 60;
+    EXPECT_LE(table->height(), content_budget);
+    EXPECT_LT(table->y() + table->height(), page_->height() - 120);
+    EXPECT_TRUE(table->cellWidget(0, 4)
+                    ->findChild<QPushButton*>(QStringLiteral("trashPurgeButton")) != nullptr);
+}
+
+// Row buttons carry entryId and emit the restore/purge signals.
 TEST_F(TrashPageTest, RowButtonsCarryEntryIdAndEmitSignals)
 {
     std::uint64_t restored_id = 0;
@@ -254,7 +279,7 @@ TEST_F(TrashPageTest, PurgeAndClearConfirmBeforeEmittingAndCountLabelFollowsEmpt
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
-    // 隔离 QSettings(FalconTeam, Falcon) 的落盘,避免污染真实 ~/.config
+    // Isolate QSettings(FalconTeam, Falcon) from the real ~/.config.
     QTemporaryDir config_home;
     if (config_home.isValid()) {
         qputenv("XDG_CONFIG_HOME", config_home.path().toUtf8());
