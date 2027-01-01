@@ -171,7 +171,11 @@ bool DownloadTask::cancel() {
     // DLC-104i: native session cancel only via generation cancel predicate (cancel_requested_) and
     // drained write barrier; no longer calls legacy handler->cancel.
     if (handler && !dynamic_cast<ITransferSessionProvider*>(handler.get())) {
-        handler->cancel(shared_from_this());
+        // weak_from_this(): cancel() is also reachable from the destructor,
+        // where shared_from_this() would throw bad_weak_ptr.
+        if (auto self = weak_from_this().lock()) {
+            handler->cancel(self);
+        }
     }
 
     set_status(TaskStatus::Cancelled);

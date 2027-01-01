@@ -248,7 +248,9 @@ private:
         }
 
         // 添加到任务管理器
-        task_manager_.add_task(task, TaskPriority::Normal);
+        if (task_manager_.add_task(task, TaskPriority::Normal) == INVALID_TASK_ID) {
+            return nullptr;  // duplicate id raced with another add
+        }
 
         return task;
     }
