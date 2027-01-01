@@ -6,7 +6,12 @@
 #                      (arch all)
 #   app-meta-falcon    iStore app metadata (icon + app json), arch all
 #
-# Usage: build-ipk.sh <bin-dir> [out-dir] [--arch x86_64|aarch64] [--rel N]
+# Usage: build-ipk.sh <bin-dir> [out-dir] [--arch x86_64|aarch64] [--rel N] [--version X.Y.Z]
+#        build-ipk.sh --self-test
+#
+# Without --version the script builds a nightly package using 0.0.0-nightly.<run>
+# so a rolling nightly never claims a semver release that has not been published.
+# --version is only supplied by a formal release dispatch with an explicit tag.
 #
 # <bin-dir> must contain the release binaries falcon-daemon and falcon-cli
 # (e.g. a FALCON_USE_SYSTEM_LIBS=ON musl build tree's bin directory). The
@@ -28,8 +33,14 @@ BINDIR=""
 OUT="."
 ARCH_OVERRIDE=""
 REL_OVERRIDE=""
+VERSION_OVERRIDE=""
 while [ $# -gt 0 ]; do
 	case "$1" in
+		--version)
+			[ $# -ge 2 ] || die "--version requires a value"
+			VERSION_OVERRIDE="$2"
+			shift 2
+			;;
 		--rel)
 			[ $# -ge 2 ] || die "--rel requires a value"
 			REL_OVERRIDE="$2"
@@ -62,10 +73,19 @@ done
 [ -f "$SRC/app-meta/falcon.json" ] || die "app-meta/falcon.json missing"
 [ -f "$REPO_DIR/assets/falcon.png" ] || die "assets/falcon.png missing"
 
-# Version single source of truth = project(VERSION) in falcon-cli's
-# CMakeLists (same source the CLI binary reports).
-VERSION=$(sed -n 's/^    VERSION \(.*\)$/\1/p' "$REPO_DIR/apps/cli/CMakeLists.txt" | head -1)
-[ -n "$VERSION" ] || die "cannot read version from apps/cli/CMakeLists.txt"
+# Nightly packages must never claim a semver release that has not been
+# published. Only a formal release dispatch with an explicit --version may
+# set a released version; otherwise derive a non-release nightly identifier
+# from the CI run number (or 0 for local builds).
+if [ -n "$VERSION_OVERRIDE" ]; then
+	VERSION=$(printf '%s' "$VERSION_OVERRIDE" | sed 's/^v//')
+	printf '%s' "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' ||
+		die "invalid --version: $VERSION_OVERRIDE (expected X.Y.Z)"
+	MANIFEST_VERSION="$VERSION"
+else
+	VERSION="0.0.0-nightly.${GITHUB_RUN_NUMBER:-0}"
+	MANIFEST_VERSION="0.0.0"
+fi
 REL="${VERSION}-1"
 [ -n "$REL_OVERRIDE" ] && REL="${VERSION}-${REL_OVERRIDE}"
 
@@ -186,8 +206,9 @@ echo "built: $OUT/luci-app-falcon_${REL}_all.ipk"
 R="$STAGE/meta"
 mkdir -p "$R/data/usr/lib/opkg/meta" "$R/data/www/luci-static/resources/app-icons" \
 	"$R/CONTROL"
-# The manifest version tracks the CLI project version at build time.
-sed "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" \
+# Nightly builds keep the iStore manifest version at 0.0.0 so no
+# unpublished semver release is advertised; formal releases stamp the tag.
+sed "s/\"version\": \"[^\"]*\"/\"version\": \"$MANIFEST_VERSION\"/" \
 	"$SRC/app-meta/falcon.json" > "$R/data/usr/lib/opkg/meta/falcon.json"
 cp "$REPO_DIR/assets/falcon.png" "$R/data/www/luci-static/resources/app-icons/falcon.png"
 

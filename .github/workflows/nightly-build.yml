@@ -916,11 +916,18 @@ jobs:
         run: sudo chown -R "$(id -u):$(id -g)" build-ipk
 
       - name: Package OpenWrt ipk
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
+          VERSION_ARG=""
+          if [ -n "$RELEASE_TAG" ]; then
+            VERSION_ARG="--version $RELEASE_TAG"
+          fi
           sh packaging/openwrt/build-ipk.sh \
             build-ipk/bin-${{ matrix.arch }} \
             build-ipk \
-            --arch ${{ matrix.arch }}
+            --arch ${{ matrix.arch }} \
+            $VERSION_ARG
 
       - name: Verify ipk structure
         run: |
