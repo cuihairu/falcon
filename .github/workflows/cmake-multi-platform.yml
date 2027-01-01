@@ -701,18 +701,19 @@ jobs:
           -S ${{ github.workspace }}
 
       - name: Build
-        timeout-minutes: 30
-        # Linux caps the fan-out: ubuntu-latest is 4 vCPU / 16 GB and the
-        # unbounded `--parallel` runs 4 concurrent g++ units, each pulling
-        # multi-GB on the Qt template-heavy TUs (json_rpc_server.cpp
-        # and the desktop QR/quirc units). That OOM-killed the build at 94%
-        # in under 3 minutes (run 48394908670, `Terminated` + "wait: No
-        # child processes"), never reaching the step timeout. macOS and
-        # Windows runners have more headroom per unit and keep the default.
+        timeout-minutes: 45
+        # Unix Makefiles turns unbounded `--parallel` into `make -j` with no
+        # job limit, launching every C++ unit at once. On Linux that OOM-killed
+        # the build at 94% (run 48394908670). On macos-15 the fan-out reached
+        # 99% in three minutes and then stalled on memory pressure with 221
+        # orphan clang processes until the 30-minute step timeout (runs
+        # 52872780144 and 53068495585). Cap both Unix runners; Windows uses
+        # MSBuild and keeps its default parallelism.
         shell: bash
         run: |
           PAR="--parallel"
           if [ "${{ runner.os }}" = "Linux" ]; then PAR="--parallel 2"; fi
+          if [ "${{ runner.os }}" = "macOS" ]; then PAR="--parallel 2"; fi
           # Quoted: unquoted D:\a\... loses backslashes in Git Bash and CMake
           # then resolves D:afalconfalcon/build-desktop relative to the cwd.
           cmake --build "${{ github.workspace }}/build-desktop" --config Release $PAR
