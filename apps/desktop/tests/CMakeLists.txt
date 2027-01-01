@@ -1410,6 +1410,7 @@ add_executable(falcon_desktop_device_tests
     ../src/pages/device_pages.cpp
     ../src/pages/social_pages.cpp
     ../src/pages/share_records_page.cpp
+    ../src/dialogs/connection_detail_dialog.cpp
     ../src/dialogs/flow_dialogs.cpp
     ../src/dialogs/task_detail_dialog.cpp
     ../src/dialogs/file_preview.cpp

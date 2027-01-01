@@ -15,6 +15,7 @@
 
 #include "pages/device_pages.hpp"
 #include "pages/social_pages.hpp"
+#include "dialogs/connection_detail_dialog.hpp"
 #include "dialogs/flow_dialogs.hpp"
 #include "services/account_client.hpp"
 #include "services/local_store.hpp"

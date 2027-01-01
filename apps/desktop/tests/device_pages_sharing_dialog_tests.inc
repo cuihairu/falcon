@@ -665,6 +665,41 @@ TEST(TaskDetailDialogTest, CloudUploadButtonGatedByCompletionStatus)
     EXPECT_EQ(requested_path, QString::fromStdString(snapshot.output_path));
 }
 
+// Connection source chips must reflect real snapshot rows and drive real detail tables.
+TEST(TaskDetailDialogTest, ConnectionSourcesRenderRealChips)
+{
+    auto snapshot = detail_snapshot();
+    snapshot.num_tracker = 1;
+    snapshot.num_connections = 2;
+    snapshot.num_dht = 1;
+    snapshot.connection_rows = {
+        {"https://mirror.example.com/UGitSetup.exe", "mirror", "mirror", "active", 0, 0, 0, 0, 0.0},
+        {"203.0.113.1:6881", "qBittorrent/4.6", "pex", "downloading", 0, 0, 0, 0, 0.0},
+        {"203.0.113.2:6881", "libtorrent/2.0", "dht", "downloading", 0, 0, 0, 0, 0.0},
+    };
+    proto::TaskDetailDialog dialog(snapshot, nullptr);
+    auto* chips = dialog.findChild<QWidget*>(QStringLiteral("connectionChips"));
+    ASSERT_NE(chips, nullptr);
+    auto* mirror = chips->findChild<QPushButton*>(QStringLiteral("connChipMirror"));
+    auto* peer = chips->findChild<QPushButton*>(QStringLiteral("connChipPeer"));
+    auto* dht = chips->findChild<QPushButton*>(QStringLiteral("connChipDht"));
+    ASSERT_NE(mirror, nullptr);
+    ASSERT_NE(peer, nullptr);
+    ASSERT_NE(dht, nullptr);
+    EXPECT_EQ(mirror->text(), QStringLiteral("镜像 1"));
+    EXPECT_EQ(peer->text(), QStringLiteral("Peer 2"));
+    EXPECT_EQ(dht->text(), QStringLiteral("DHT 1"));
+    EXPECT_TRUE(mirror->isEnabled());
+    EXPECT_TRUE(peer->isEnabled());
+    EXPECT_TRUE(dht->isEnabled());
+
+    const auto detail = falcon::desktop::connection_detail_from_snapshot(snapshot, true);
+    using Kind = falcon::desktop::ConnectionDetailDialog::Kind;
+    EXPECT_EQ(falcon::desktop::filter_connection_rows(detail.rows, Kind::Mirror).size(), 1u);
+    EXPECT_EQ(falcon::desktop::filter_connection_rows(detail.rows, Kind::Peer).size(), 2u);
+    EXPECT_EQ(falcon::desktop::filter_connection_rows(detail.rows, Kind::Dht).size(), 1u);
+}
+
 TEST_F(CrossDevicePageTest, SyncTogglesAreSwitchButtonsAndPersistChanges)
 {
     const QList<QCheckBox*> all_boxes = page_->findChildren<QCheckBox*>();
