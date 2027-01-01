@@ -20,6 +20,8 @@ signals:
     void play_requested(const QString& path);
 
 private:
+    bool edit_metadata(const media::Entry& file);
+    bool match_online(const media::Entry& file);
     void refresh_list();
     void refresh_detail();
     const media::Entry* selected() const;
@@ -27,6 +29,7 @@ private:
     QList<media::Entry> files_;
     media::Catalog* catalog_;
     QComboBox* seasons_ = nullptr;
+    QComboBox* subtitles_ = nullptr;
     QListWidget* versions_ = nullptr;
     QLabel* heading_ = nullptr;
     QLabel* path_ = nullptr;
@@ -35,5 +38,6 @@ private:
     QPushButton* play_ = nullptr;
     QPushButton* locate_ = nullptr;
     QPushButton* favorite_ = nullptr;
+    QPushButton* match_ = nullptr;
 };
 } // namespace falcon::desktop

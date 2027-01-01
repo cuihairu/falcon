@@ -1,5 +1,6 @@
 #include "pages/cinema_page.hpp"
 
+#include "services/media_lookup.hpp"
 #include "dialogs/media_details_dialog.hpp"
 #include "dialogs/media_settings_dialog.hpp"
 #include "widgets/cinema_cover.hpp"
@@ -29,6 +30,7 @@ bool in_library(const media::Entry& entry, const QString& root)
 {
     if (root.isEmpty()) return true;
     if (root == ":downloads") return entry.downloaded;
+    if (root.startsWith(":collection:")) return entry.edits.collection == root.mid(12);
     auto key = media::path_key(root);
     if (!key.endsWith('/')) key += '/';
     return media::path_key(entry.path).startsWith(key);
@@ -123,12 +125,16 @@ CinemaPage::CinemaPage(media::Catalog* catalog, QWidget* parent)
     content_->setContentsMargins(0, 0, 2, 0);
     content_->setSpacing(14);
     root->addWidget(scroll_, 1);
-    connect(catalog_, &media::Catalog::changed, this, &CinemaPage::rebuild);
+    connect(catalog_, &media::Catalog::changed, this, [this] {
+        refresh_libraries();
+        rebuild();
+    });
     connect(catalog_, &media::Catalog::settings_changed, this, [this] {
         refresh_libraries();
         change_filter();
     });
     connect(catalog_, &media::Catalog::state_changed, this, &CinemaPage::refresh_state);
+    connect(catalog_->lookup(), &media::Lookup::state_changed, this, &CinemaPage::refresh_state);
     connect(scan_, &QPushButton::clicked, this, [this] {
         if (catalog_->busy()) catalog_->cancel();
         else catalog_->rescan(true);
@@ -161,6 +167,13 @@ void CinemaPage::refresh_libraries()
         library_->addItem(name, root);
         library_->setItemData(library_->count() - 1, root.toHtmlEscaped(), Qt::ToolTipRole);
     }
+    QSet<QString> collections;
+    for (const auto& file : catalog_->snapshot().files)
+        if (!file.edits.collection.isEmpty()) collections.insert(file.edits.collection);
+    auto names = collections.values();
+    std::sort(names.begin(), names.end());
+    for (const auto& name : std::as_const(names))
+        library_->addItem(tr("合集 · %1").arg(name), ":collection:" + name);
     library_->setCurrentIndex(std::max(0, library_->findData(selected)));
 }
 
@@ -174,7 +187,8 @@ void CinemaPage::refresh_state()
     else if (!result.error.isEmpty()) status = result.error;
     else if (result.cancelled) status = tr("扫描已取消");
     else if (!result.offline_roots.isEmpty()) status = tr("%1 个目录离线").arg(result.offline_roots.size());
-    else status = catalog_->local() ? tr("仅本地识别") : tr("本地识别已关闭");
+    else if (catalog_->lookup()->permissions().enabled) status = catalog_->lookup()->status();
+    else status = catalog_->local() ? tr("在线刮削已关闭") : tr("本地与在线识别均已关闭");
     state_->set_value(status);
     state_->setToolTip(result.offline_roots.isEmpty() ? status
                                                     : result.offline_roots.join('\n').toHtmlEscaped());
@@ -200,8 +214,10 @@ void CinemaPage::rebuild()
     const int count = static_cast<int>(groups.size());
     const int pages = (count + per_page - 1) / per_page;
     page_ = std::clamp(page_, 0, std::max(0, pages - 1));
+    int next_variant = 0;
     const auto make_cover = [&](const QList<media::Entry>& group, bool banner) {
-        auto* cover = new CinemaCover(group.first(), banner, static_cast<int>(group.size()), host);
+        auto* cover = new CinemaCover(group.first(), banner, static_cast<int>(group.size()),
+                                     banner ? 0 : next_variant++, host);
         covers_.append(cover);
         connect(cover, &QAbstractButton::clicked, this, [this, group] { open_details(group); });
         return cover;
@@ -216,7 +232,7 @@ void CinemaPage::rebuild()
             star->setText(media::favorite_paths().contains(path) ? tr("★ 已收藏") : tr("☆ 收藏"));
         };
         sync();
-        star->setGeometry(117, 129, 87, 34);
+        star->setGeometry(117, feature->height() - 59, 87, 34);
         connect(star, &QPushButton::clicked, this, [path, sync] {
             media::set_favorite(path, !media::favorite_paths().contains(path));
             sync();
@@ -295,6 +311,11 @@ void CinemaPage::layout_tiles()
     const int width = std::max(200, scroll_->viewport()->width() - 2);
     // Keep the six-cover shelf visible in a narrow desktop content area.
     // Large windows fit more columns once they would exceed 175 px each.
+    if (!covers_.isEmpty() && covers_.first()->objectName() == "cinemaFeature") {
+        auto* feature = covers_.first();
+        feature->setFixedHeight(height() < 570 ? 169 : 188);
+        if (auto* star = feature->findChild<QPushButton*>()) star->move(117, feature->height() - 59);
+    }
     const int columns = width < 660 ? std::max(2, (width + 13) / 116)
                                     : std::clamp((width + 13) / 157, 6, 10);
     const int tile_width = (width + 13) / columns - 13;

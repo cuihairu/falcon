@@ -1,11 +1,13 @@
 #pragma once
 
 #include "services/media_index.hpp"
+#include "services/media_lookup.hpp"
 
 #include <QHash>
 #include <QObject>
 
 class QTimer;
+class QFileSystemWatcher;
 
 namespace falcon::desktop::media {
 
@@ -15,7 +17,8 @@ class Catalog final : public QObject {
     Q_OBJECT
 
 public:
-    explicit Catalog(QObject* parent = nullptr, QString storage = {});
+    explicit Catalog(QObject* parent = nullptr, QString storage = {},
+                     QNetworkAccessManager* network = nullptr, SecretAccess secrets = {});
     ~Catalog() override;
 
     const QString& storage() const { return storage_; }
@@ -24,6 +27,7 @@ public:
     const Entry* find(const QString& path) const;
     bool local() const { return local_; }
     bool busy() const;
+    Lookup* lookup();
 
     void set_completed(QStringList paths);
     void set_roots(QStringList paths);
@@ -32,6 +36,11 @@ public:
     void rescan(bool force = false);
     void cancel();
     void clear_art();
+    bool edit(const Entry& file, Edits fields, const QString& artwork_path = {});
+    bool confirm(const Entry& file, Match candidate, QByteArray artwork = {});
+    void drop_pending_matches();
+    void select_subtitle(const QString& path, const QString& subtitle);
+    QStringList mpv_arguments(const QString& path);
 
 signals:
     void changed();
@@ -41,6 +50,9 @@ signals:
 private:
     void start();
     void discard_snapshot();
+    QFileSystemWatcher* progress_ = nullptr;
+    QString selected_subtitle_;
+    Lookup* lookup_ = nullptr;
     QString storage_;
     QStringList roots_;
     QStringList completed_;
@@ -53,6 +65,7 @@ private:
     std::shared_ptr<std::atomic<bool>> running_;
     ScanResult snapshot_;
     QHash<QString, int> positions_;
+    QHash<QString, Change> changes_;
 };
 
 QStringList favorite_paths();

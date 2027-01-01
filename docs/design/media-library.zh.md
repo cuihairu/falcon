@@ -31,6 +31,29 @@
 3. C++ 库负责解析和索引，daemon 或本地宿主运行可取消的后台队列。Qt 只渲染分页结果。缩略图按尺寸缓存，限制并发与占用，避免在 UI 线程读取大文件。首版不改名、不搬移文件、不影响 BT 做种。
 4. 与 DLX-007 共用订阅和去重，缺集经确认才提交。DLX-011 监听种子导入，片库扫描监听媒体文件。DLX-009 的选轨结果以实际成品复核。播放器有进度回传时才显示继续观看。MED 系列的流式播放可独立推进。
 
+## Windows Qt 实现与验收
+
+2027-01-01，使用本地临时影片、同目录资料和示例片名拍摄。无图时按作品顺序绘制占位图，不会自动请求在线海报。
+
+| 入口 | 验收截图 |
+| --- | --- |
+| 我的资源 → 片库海报墙 | [1120 × 720 浅色](ui-next/previews/qt-20270101/cinema-light.png) · [960 × 640 深色](ui-next/previews/qt-20270101/cinema-dark.png) · [760 × 582 浅色内容区](ui-next/previews/qt-20270101/cinema-narrow-light.png) · [720 × 548 深色内容区](ui-next/previews/qt-20270101/cinema-narrow-dark.png) |
+| 偏好设置 → 播放 → 元数据与刮削 | [本地识别](ui-next/previews/qt-20270101/settings-light.png) · [空目录](ui-next/previews/qt-20270101/settings-dark.png) · [在线刮削浅色](ui-next/previews/qt-20270101/online-light.png) · [在线刮削深色](ui-next/previews/qt-20270101/online-dark.png) |
+| 详情 → 编辑资料 | [浅色](ui-next/previews/qt-20270101/editor-light.png) · [深色](ui-next/previews/qt-20270101/editor-dark.png) |
+
+### 手工资料与缓存
+
+用户选择的图片保存为片库独立副本，清除缩略图只处理生成的缓存。相同版本组的文件在详情选择，合集可在库下拉框筛选。字段留空后恢复原有资料。移出目录只删除其索引，已完成的本机下载独立保留。离线文件保留详情并禁用播放。
+
+### 首次使用在线服务
+
+1. 在执行下载的电脑打开「在线刮削」。输入自己的 [TMDB API 读访问令牌](https://developer.themoviedb.org/docs/authentication-application)，勾选允许查询的片库并保存。令牌使用系统凭据库，配置文件仅保存开关和授权范围。凭据库不可用时会提示，查询保持禁用。
+2. 在影片详情使用「在线匹配」。检查片名、类型和年份，点击搜索，按年份、简介与作品编号选择一条记录。元数据来自 [电影](https://developer.themoviedb.org/reference/search-movie)或[剧集](https://developer.themoviedb.org/reference/search-tv)接口。授权按最具体的目录决定，未勾选的子库仍保持离线。
+3. 「入库时自动匹配」和「下载在线海报」分别默认关闭。仅对新入库、含年份、片名与年份唯一符合的文件自动写入。每轮最多排入 100 项。开启图片后，使用[图片服务](https://developer.themoviedb.org/docs/image-basics)下载所选海报，图片请求不带 API 令牌。
+4. 撤销授权立即取消排队和在途请求，全局关闭同时移除所有分库授权。凭据可单独删除。网络异常、限流、无结果或多结果均不会改变下载任务状态。
+
+本轮用离线模拟响应测试查询和拒绝路径，真实服务验收仍需持有人授权。关于页面使用 [TMDB 的官方署名](https://developer.themoviedb.org/docs/faq)。
+
 ## 原型与验收路径
 
 下表为设计场景编号，子页与弹窗按需打开。编号不要求每个场景占用一个选屏器条目。

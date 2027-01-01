@@ -895,6 +895,7 @@ add_executable(falcon_desktop_completed_file_tests
     completed_file_page_test.cpp
     batch_download_dialog_test.cpp
     media_index_test.cpp
+    media_lookup_test.cpp
 )
 
 target_link_libraries(falcon_desktop_completed_file_tests

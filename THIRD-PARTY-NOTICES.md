@@ -5,6 +5,15 @@ The components below are third-party dependencies linked at build time;
 optional ones are consumed from system packages or vcpkg, except quirc,
 which is vendored (see its section).
 
+## TMDB (optional desktop metadata provider)
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+The TMDB logo is a trademark of The Movie Database. The [official blue short
+logo](https://www.themoviedb.org/about/logos-attribution) identifies the optional
+service in Falcon’s About panel. Users supply an API Read Access Token when
+enabling this feature. See [TMDB’s API terms](https://www.themoviedb.org/api-terms-of-use).
+
 ## libarchive (optional — apps/desktop archive extraction)
 
 Linked when CMake finds `LibArchive` (`find_package(LibArchive)`, optional

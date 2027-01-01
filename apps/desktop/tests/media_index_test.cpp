@@ -1,8 +1,11 @@
 #include "services/media_catalog.hpp"
+#include "services/media_playback.hpp"
 #include "dialogs/media_details_dialog.hpp"
 #include "pages/cinema_page.hpp"
 #include "pages/my_library_page.hpp"
+#include <QCheckBox>
 #include <QComboBox>
+#include <QTimer>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
@@ -343,6 +346,217 @@ TEST_F(MediaIndexTest, DetailPlaysExactSelectedVersionAndOrdersSeasons)
     choices->setCurrentRow(1);
     watch->click();
     EXPECT_EQ(played, next);
+}
+
+TEST_F(MediaIndexTest, CorrectionsAndChosenImageSurviveRefreshCachePurgeAndRestart)
+{
+    const auto path = write("Original.mp4");
+    const auto other = write("Cut.mkv");
+    const auto sidecar = write("Original.nfo", "<movie><title>Local</title><year>2023</year></movie>");
+    const auto photo = dir.filePath("chosen.png");
+    QImage image(90, 135, QImage::Format_RGB32);
+    image.fill(Qt::darkMagenta);
+    ASSERT_TRUE(image.save(photo));
+    auto& edit = request.changes[path_key(path)];
+    edit.edits = Edits{};
+    edit.edits->title = "My title";
+    edit.edits->plot = "My summary";
+    edit.edits->collection = "Nature";
+    edit.edits->version_group = "same feature";
+    edit.edits->locked = true;
+    edit.artwork_path = photo;
+    request.changes[path_key(other)].edits = edit.edits;
+    const auto initial = scan(request);
+    ASSERT_TRUE(initial.error.isEmpty()) << initial.error.toStdString();
+    ASSERT_EQ(initial.files.size(), 2);
+    EXPECT_EQ(initial.files[0].group_key(), initial.files[1].group_key());
+    const auto& file = initial.files.at(initial.files.first().path == path ? 0 : 1);
+    EXPECT_EQ(file.title(), "My title");
+    EXPECT_TRUE(file.matches("nature"));
+    ASSERT_TRUE(file.poster_key.startsWith("user:"));
+    ASSERT_FALSE(load_poster(request.storage, file.poster_key).isNull());
+
+    request.changes.clear();
+    auto& late = request.changes[path_key(path)];
+    late.match = Match{};
+    late.match->id = "123";
+    late.match->provider = "tmdb";
+    late.match->title = "Unwanted";
+    write("Original.nfo", "<movie><title>New local</title><year>2026</year></movie>");
+    request.refresh = true;
+    request.clear_art = true;
+    const auto refreshed = scan(request);
+    ASSERT_EQ(refreshed.files.size(), 2);
+    for (const auto& item : refreshed.files) {
+        if (item.path != path) continue;
+        EXPECT_EQ(item.title(), "My title");
+        EXPECT_EQ(item.info.plot, "My summary");
+        EXPECT_EQ(item.info.year.value_or(-1), 2026);
+        EXPECT_TRUE(item.match.id.isEmpty());
+        EXPECT_TRUE(item.edits.locked);
+        EXPECT_EQ(item.poster_key, file.poster_key);
+        EXPECT_EQ(load_poster(request.storage, file.poster_key).size(), image.size());
+    }
+    EXPECT_TRUE(QFile::exists(photo));
+    QFile nfo(sidecar);
+    ASSERT_TRUE(nfo.open(QIODevice::ReadOnly));
+    EXPECT_TRUE(nfo.readAll().contains("New local"));
+    request.changes.clear();
+    request.changes[path_key(path)].edits = Edits{};
+    const auto reset = scan(request);
+    ASSERT_EQ(reset.files.size(), 2);
+    for (const auto& item : reset.files)
+        if (item.path == path) EXPECT_EQ(item.title(), "New local");
+    EXPECT_TRUE(load_poster(request.storage, file.poster_key).isNull());
+    EXPECT_TRUE(QFile::exists(photo));
+}
+
+TEST_F(MediaIndexTest, RejectedArtworkAndStaleEditsDoNotReplaceExistingMetadata)
+{
+    const auto path = write("Unidentified.mp4");
+    const auto bad = write("broken.jpg", "not an image");
+    auto& change = request.changes[path_key(path)];
+    change.match = Match{};
+    change.match->title = "Confirmed";
+    change.match->id = "240";
+    change.match->provider = "tmdb";
+    change.match->manual = true;
+    auto original = scan(request);
+    ASSERT_EQ(original.files.size(), 1);
+    EXPECT_EQ(original.files.first().title(), "Confirmed");
+    change.match->title = "Wrong";
+    change.match->manual = false;
+    auto refreshed = scan(request);
+    EXPECT_EQ(refreshed.files.first().title(), "Confirmed");
+    change.edits = Edits{};
+    change.edits->title = "Do not persist";
+    change.artwork_path = bad;
+    EXPECT_FALSE(scan(request).error.isEmpty());
+    change.artwork_path.clear();
+    change.fingerprint = "outdated";
+    EXPECT_FALSE(scan(request).error.isEmpty());
+    request.changes.clear();
+    EXPECT_EQ(scan(request).files.first().title(), "Confirmed");
+}
+
+TEST_F(MediaIndexTest, UserCanEditTitleAndChooseCollectionFromDesktop)
+{
+    const auto path = write("Documentary.mkv");
+    QSettings().remove("library");
+    Catalog catalog(nullptr, request.storage);
+    catalog.set_completed({path});
+    ASSERT_TRUE(wait_for_index(catalog));
+    MediaDetailsDialog dialog(catalog.snapshot().files, &catalog);
+    dialog.show();
+    auto* edit = action(dialog, "编辑资料");
+    ASSERT_NE(edit, nullptr);
+    QTimer::singleShot(0, &dialog, [&] {
+        auto* editor = dialog.findChild<QDialog*>("metadataEditor");
+        if (!editor) {
+            ADD_FAILURE();
+            return;
+        }
+        auto* title = editor->findChild<QLineEdit*>("mediaEditTitle");
+        auto* collection = editor->findChild<QLineEdit*>("mediaCollection");
+        auto* lock = editor->findChild<QCheckBox*>("mediaLock");
+        auto* save = action(*editor, "保存");
+        if (!title || !collection || !lock || !save) {
+            ADD_FAILURE();
+            editor->reject();
+            return;
+        }
+        title->setText("Nature I");
+        collection->setText("Documentaries");
+        lock->setChecked(true);
+        save->click();
+    });
+    edit->click();
+    ASSERT_TRUE(wait_for_index(catalog));
+    auto* item = catalog.find(path);
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->title(), "Nature I");
+    EXPECT_TRUE(item->edits.locked);
+    proto::CinemaPage page(&catalog);
+    auto* libraries = page.findChild<QComboBox*>("cinemaLibraries");
+    ASSERT_TRUE(libraries);
+    const int group = libraries->findData(":collection:Documentaries");
+    ASSERT_GE(group, 0);
+    libraries->setCurrentIndex(group);
+    page.show();
+    process_ui();
+    auto* tile = page.findChild<QAbstractButton*>("cinemaTile");
+    ASSERT_TRUE(tile);
+    EXPECT_TRUE(tile->accessibleName().contains("Nature I"));
+}
+
+TEST_F(MediaIndexTest, SidecarsAndMpvProgressFollowOneSpecificVersion)
+{
+    const auto path = write("Alpha.2027.mkv");
+    const auto subtitle = write("Alpha.2027.zh-Hans.srt");
+    write("Alpha.2027.en.forced.ass");
+    write("Alpha.2027.another.srt");
+    write("Other.zh.srt");
+    write("Alpha.2027.exe");
+    write("Alpha.2027.mp4.part");
+    QSettings config;
+    config.remove("library");
+    Catalog catalog(nullptr, request.storage);
+    catalog.set_completed({path});
+    ASSERT_TRUE(wait_for_index(catalog));
+    ASSERT_NE(catalog.find(path), nullptr);
+    const auto first = *catalog.find(path);
+    ASSERT_EQ(first.subtitles.size(), 2);
+    EXPECT_EQ(first.resume_seconds, 0);
+    const auto progress = progress_directory(request.storage, first);
+    ASSERT_TRUE(QDir().mkpath(progress));
+    const auto mark = [&](const QByteArray& body) {
+        QFile out(QDir(progress).filePath(QString(32, 'A')));
+        EXPECT_TRUE(out.open(QIODevice::WriteOnly));
+        EXPECT_EQ(out.write(body), body.size());
+    };
+    mark("# redirect entry\n");
+    EXPECT_EQ(saved_position(request.storage, first), 0);
+    mark("start=-8\n");
+    EXPECT_EQ(saved_position(request.storage, first), 0);
+    mark("start=7890123\n");
+    EXPECT_EQ(saved_position(request.storage, first), 0);
+    mark("start=3745.99\r\n");
+    catalog.rescan();
+    ASSERT_TRUE(wait_for_index(catalog));
+    const auto next = *catalog.find(path);
+    EXPECT_EQ(next.resume_seconds, 3745);
+    EXPECT_EQ(position_label(next.resume_seconds), "1:02:25");
+    config.setValue("playback/player", 0);
+    MediaDetailsDialog external({next}, &catalog);
+    external.show();
+    auto* fallback = external.findChild<QComboBox*>("mediaSubtitles");
+    ASSERT_TRUE(fallback);
+    EXPECT_FALSE(fallback->isEnabled());
+    EXPECT_TRUE(action(external, "播放"));
+    external.hide();
+    config.setValue("playback/player", 1);
+    MediaDetailsDialog mpv({next}, &catalog);
+    mpv.show();
+    auto* choices = mpv.findChild<QComboBox*>("mediaSubtitles");
+    ASSERT_TRUE(choices && choices->isEnabled());
+    choices->setCurrentIndex(choices->findData(subtitle));
+    auto* play = action(mpv, "继续观看 1:02:25");
+    ASSERT_TRUE(play);
+    play->click();
+    const auto args = catalog.mpv_arguments(path);
+    EXPECT_TRUE(args.contains("--sub-file=" + QDir::toNativeSeparators(subtitle)));
+    EXPECT_TRUE(args.contains("--watch-later-dir=" + QDir::toNativeSeparators(progress)));
+    EXPECT_EQ(args.last(), QDir::toNativeSeparators(path));
+    EXPECT_FALSE(catalog.mpv_arguments(path).contains("--sub-auto=no"));
+    write("Alpha.2027.mkv", "a completely different edition");
+    catalog.rescan();
+    ASSERT_TRUE(wait_for_index(catalog));
+    EXPECT_EQ(catalog.find(path)->resume_seconds, 0);
+    catalog.set_local(false);
+    ASSERT_TRUE(wait_for_index(catalog));
+    EXPECT_TRUE(catalog.find(path)->subtitles.isEmpty());
+    config.remove("playback");
+    config.remove("library");
 }
 
 TEST_F(MediaIndexTest, RemoteTaskPathsAreNeverScannedLocally)

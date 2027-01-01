@@ -470,6 +470,44 @@ QPushButton#searchCategoryButton:checked {
     color: {{accent_text}};
 }
 
+QTabWidget#metadataTabs::pane {
+    border: 1px solid {{card}};
+    border-radius: {{radius_card}}px;
+    background-color: {{surface}};
+    margin-top: 8px;
+}
+QTabBar#metadataTabBar::tab {
+    background: transparent;
+    color: {{text_secondary}};
+    padding: 8px 14px;
+    margin-right: 6px;
+    border-radius: {{radius_small}}px;
+}
+QTabBar#metadataTabBar::tab:hover { background: {{hover_bg}}; }
+QTabBar#metadataTabBar::tab:selected {
+    background: {{accent_soft}};
+    color: {{accent}};
+    font-weight: 600;
+}
+QListWidget#mediaVersions, QListWidget#mediaFolders, QListWidget#mediaScopes {
+    background-color: {{surface}};
+    border: 1px solid {{card}};
+    border-radius: {{radius_small}}px;
+    padding: 5px;
+    outline: 0;
+}
+QListWidget#mediaVersions::item, QListWidget#mediaFolders::item, QListWidget#mediaScopes::item {
+    padding: 4px 8px;
+    border-radius: {{radius_small}}px;
+}
+QListWidget#mediaVersions::item:hover, QListWidget#mediaFolders::item:hover, QListWidget#mediaScopes::item:hover {
+    background-color: {{hover_bg}};
+}
+QListWidget#mediaVersions::item:selected, QListWidget#mediaFolders::item:selected, QListWidget#mediaScopes::item:selected {
+    color: {{accent}};
+    background-color: {{accent_soft}};
+}
+
 QListWidget#globalSearchResults {
     background-color: transparent;
     border: 0;

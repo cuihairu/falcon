@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/FalconVersion.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/FalconVersion.cmake)
 project(falcon-desktop VERSION ${FALCON_PROJECT_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -82,6 +82,10 @@ set(SOURCES
     src/services/media_index.hpp
     src/services/media_catalog.cpp
     src/services/media_catalog.hpp
+    src/services/media_lookup.cpp
+    src/services/media_lookup.hpp
+    src/services/media_playback.cpp
+    src/services/media_playback.hpp
     src/pages/my_library_page.cpp
     src/pages/cinema_page.hpp
     src/pages/cinema_page.cpp

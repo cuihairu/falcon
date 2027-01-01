@@ -10,6 +10,7 @@
         <file alias="JetBrainsMono-OFL.txt">resources/fonts/JetBrainsMono-OFL.txt</file>
     </qresource>
     <qresource prefix="/icons">
+        <file alias="tmdb-blue-short.svg">resources/icons/tmdb-blue-short.svg</file>
         <file alias="falcon.svg">resources/icons/falcon.svg</file>
         <file alias="falcon-glyph.svg">resources/icons/falcon-glyph.svg</file>
         <file alias="falcon-mark.svg">resources/icons/falcon-mark.svg</file>

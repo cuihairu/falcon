@@ -1,7 +1,9 @@
 #include "services/media_index.hpp"
+#include "services/media_playback.hpp"
 
 #include "services/completed_file_policy.hpp"
 
+#include <QBuffer>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDirIterator>
@@ -43,11 +45,80 @@ QString stamp(const QFileInfo& f)
         + QString::number(f.lastModified().toMSecsSinceEpoch());
 }
 
+QJsonObject write_edits(const Edits& edits)
+{
+    return {{"title", edits.title}, {"plot", edits.plot}, {"year", edits.year.value_or(-1)},
+            {"collection", edits.collection}, {"versions", edits.version_group},
+            {"locked", edits.locked}, {"poster", edits.poster_key}};
+}
+
+Edits read_edits(const QJsonObject& obj)
+{
+    Edits value;
+    value.title = obj.value("title").toString().left(512);
+    value.plot = obj.value("plot").toString().left(16384);
+    value.collection = obj.value("collection").toString().left(128);
+    value.version_group = obj.value("versions").toString().left(128);
+    value.locked = obj.value("locked").toBool();
+    if (int year = obj.value("year").toInt(-1); year > 0 && year <= 9999) value.year = year;
+    const auto key = obj.value("poster").toString();
+    if (key.startsWith("user:")) value.poster_key = key;
+    return value;
+}
+
+QJsonObject write_match(const Match& match)
+{
+    return {{"provider", match.provider}, {"id", match.id}, {"title", match.title},
+            {"plot", match.plot}, {"year", match.year.value_or(-1)}, {"series", match.series},
+            {"manual", match.manual}, {"poster", match.poster_key}};
+}
+
+Match read_match(const QJsonObject& obj)
+{
+    Match result;
+    result.provider = obj.value("provider").toString().left(32);
+    result.id = obj.value("id").toString().left(64);
+    result.title = obj.value("title").toString().left(512);
+    result.plot = obj.value("plot").toString().left(16384);
+    result.series = obj.value("series").toBool();
+    result.manual = obj.value("manual").toBool();
+    result.poster_key = obj.value("poster").toString().left(64);
+    if (int year = obj.value("year").toInt(-1); year > 0 && year <= 9999) result.year = year;
+    return result;
+}
+
+// Apply only to the published snapshot, after committing the unmerged fields.
+void merge_metadata(Entry& item)
+{
+    auto& info = item.info;
+    const auto& online = item.match;
+    const auto& user = item.edits;
+    item.has_nfo = item.identified;
+    if (!online.id.isEmpty()) {
+        auto& title = online.series ? info.show_title : info.title;
+        if (title.isEmpty() || (!item.has_nfo && online.series)) title = online.title;
+        if (!info.year) info.year = online.year;
+        if (info.plot.isEmpty()) info.plot = online.plot;
+        if (item.poster_key.isEmpty()) item.poster_key = online.poster_key;
+        if (!online.series) info.ids.emplace(online.provider, online.id);
+        item.identified = true;
+    }
+    if (!user.title.isEmpty()) {
+        auto& title = info.show_title.isEmpty() ? info.title : info.show_title;
+        title = user.title;
+        item.identified = true;
+    }
+    if (user.year) info.year = user.year;
+    if (!user.plot.isEmpty()) info.plot = user.plot;
+    if (!user.poster_key.isEmpty()) item.poster_key = user.poster_key;
+}
+
 QJsonObject serialize(const Entry& item)
 {
     QJsonObject ids;
     for (const auto& pair : item.info.ids) ids.insert(pair.first, pair.second);
     return {
+        {"edits", write_edits(item.edits)}, {"match", write_match(item.match)},
         {"path", item.path}, {"downloaded", item.downloaded}, {"modified", item.modified},
         {"size", item.bytes}, {"stamp", item.fingerprint}, {"poster", item.poster_key},
         {"identified", item.identified}, {"title", item.info.title}, {"show", item.info.show_title},
@@ -59,6 +130,8 @@ QJsonObject serialize(const Entry& item)
 Entry deserialize(const QJsonObject& obj)
 {
     Entry item;
+    item.edits = read_edits(obj.value("edits").toObject());
+    item.match = read_match(obj.value("match").toObject());
     item.path = obj.value("path").toString();
     item.downloaded = obj.value("downloaded").toBool();
     item.identified = obj.value("identified").toBool();
@@ -118,16 +191,17 @@ bool save(const ScanRequest& request, const QString& path, const QList<Entry>& f
 QString art_path(const QString& storage, const QString& key)
 {
     static const QRegularExpression valid(QStringLiteral("^[0-9a-f]{64}$"));
-    if (storage.isEmpty() || key.size() != 64 || !valid.match(key).hasMatch()
-        || QFileInfo(QDir(storage).filePath("art")).isSymLink()) return {};
-    return QDir(storage).filePath("art/" + key + ".png");
+    const bool custom = key.startsWith("user:");
+    const auto id = custom ? key.mid(5) : key;
+    const auto dir = QDir(storage).filePath(custom ? "user-art" : "art");
+    if (storage.isEmpty() || id.size() != 64 || !valid.match(id).hasMatch()
+        || QFileInfo(dir).isSymLink()) return {};
+    return QDir(dir).filePath(id + ".png");
 }
 
-QImage read_image(const QString& path)
+QImage decode(QIODevice* input)
 {
-    const QFileInfo file(path);
-    if (path.isEmpty() || file.isSymLink() || !file.isFile() || file.size() > max_art_bytes) return {};
-    QImageReader reader(path);
+    QImageReader reader(input);
     const auto format = reader.format();
     if (format != "png" && format != "jpeg" && format != "webp") return {};
     const auto size = reader.size();
@@ -138,6 +212,28 @@ QImage read_image(const QString& path)
     return reader.read();
 }
 
+QImage read_image(const QString& path)
+{
+    if (path.isEmpty()) return {};
+    const QFileInfo info(path);
+    if (info.isSymLink() || !info.isFile() || info.size() > max_art_bytes) return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > max_art_bytes) return {};
+    return decode(&file);
+}
+
+QString store_poster(const QString& storage, const QString& key, const QImage& image)
+{
+    const auto path = art_path(storage, key);
+    if (image.isNull() || path.isEmpty() || QFileInfo(path).isSymLink()
+        || !QDir().mkpath(QFileInfo(path).absolutePath())) return {};
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly)) return {};
+    out.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    if (!image.save(&out, "PNG") || !out.commit()) return {};
+    return key;
+}
+
 QString cache_poster(const QString& storage, const QFileInfo& poster)
 {
     const QString signature = stamp(poster);
@@ -145,41 +241,90 @@ QString cache_poster(const QString& storage, const QFileInfo& poster)
     const auto key = digest(signature);
     const auto path = art_path(storage, key);
     if (path.isEmpty() || QFileInfo(path).isSymLink()) return {};
-    if (QFile::exists(path)) return key;
-    const auto image = read_image(poster.filePath());
-    if (image.isNull() || !QDir(storage).mkpath("art")) return {};
-    QSaveFile out(path);
-    if (!out.open(QIODevice::WriteOnly) || !image.save(&out, "PNG") || !out.commit()) return {};
-    return key;
+    if (QFileInfo(path).isFile()) return key;
+    return store_poster(storage, key, read_image(poster.filePath()));
 }
 
-// Only remove thumbnails generated in this dedicated cache. Neither the
-// source directories nor arbitrary files supplied via the index are targets.
-void maintain_art(const QString& storage, const QList<Entry>& files, bool clear)
+QString store_upload(const QString& storage, const QString& path)
 {
-    const auto dir = QDir(storage).filePath("art");
+    const auto image = read_image(path);
+    if (image.isNull()) return {};
+    const auto normalized = image.convertToFormat(QImage::Format_RGBA8888);
+    const auto bytes = QByteArray::fromRawData(reinterpret_cast<const char*>(normalized.constBits()),
+                                               normalized.sizeInBytes());
+    const auto key = "user:" + digest(QString::number(image.width()) + 'x' + QString::number(image.height())
+                      + QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()));
+    return store_poster(storage, key, image);
+}
+
+QString store_download(const QString& storage, QByteArray bytes)
+{
+    if (bytes.isEmpty() || bytes.size() > max_art_bytes) return {};
+    QBuffer buffer(&bytes);
+    if (!buffer.open(QIODevice::ReadOnly)) return {};
+    const auto key = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    return store_poster(storage, key, decode(&buffer));
+}
+
+void prune_art(const QString& storage, const QSet<QString>& keep, bool custom)
+{
+    const auto dir = QDir(storage).filePath(custom ? "user-art" : "art");
     const QFileInfo folder(dir);
     if (!folder.isDir() || folder.isSymLink()) return;
-    constexpr qint64 limit = 256 * 1024 * 1024;
-    qint64 retained = 0;
-    QSet<QString> keep;
-    if (!clear) {
-        for (const auto& item : files) {
-            if (item.poster_key.isEmpty() || keep.contains(item.poster_key)) continue;
-            const auto path = art_path(storage, item.poster_key);
-            if (path.isEmpty()) continue;
-            const QFileInfo art(path);
-            if (art.isSymLink() || !art.isFile() || art.size() > limit - retained) continue;
-            keep.insert(item.poster_key);
-            retained += art.size();
-        }
-    }
     QDirIterator it(dir, {"*.png"}, QDir::Files | QDir::NoSymLinks);
     while (it.hasNext()) {
         const auto path = it.next();
-        const auto key = it.fileInfo().completeBaseName();
+        auto key = it.fileInfo().completeBaseName();
+        if (custom) key.prepend("user:");
         if (!keep.contains(key) && path == art_path(storage, key)) QFile::remove(path);
     }
+}
+
+// User-chosen photos are durable data. Clearing the thumbnail cache never
+// touches them. Cleanup only targets our generated digest names after commit.
+void maintain_art(const QString& storage, const QList<Entry>& files)
+{
+    constexpr qint64 limit = 256 * 1024 * 1024;
+    qint64 retained = 0;
+    QSet<QString> keep;
+    for (const auto& item : files) {
+        if (!item.edits.poster_key.isEmpty()) keep.insert(item.edits.poster_key);
+        for (const auto& key : {item.poster_key, item.match.poster_key}) {
+            if (key.isEmpty() || keep.contains(key)) continue;
+            const auto path = art_path(storage, key);
+            if (path.isEmpty()) continue;
+            const QFileInfo art(path);
+            if (art.isSymLink() || !art.isFile() || art.size() > limit - retained) continue;
+            keep.insert(key);
+            retained += art.size();
+        }
+    }
+    prune_art(storage, keep, false);
+    prune_art(storage, keep, true);
+}
+
+bool update_fields(Entry& item, const ScanRequest& request, const Change& change, QString& error)
+{
+    if (!change.fingerprint.isEmpty() && change.fingerprint != item.fingerprint) {
+        error = QObject::tr("文件已变化，请重新打开详情");
+        return false;
+    }
+    if (change.edits) {
+        item.edits = *change.edits;
+        if (!change.artwork_path.isEmpty()) {
+            item.edits.poster_key = store_upload(request.storage, change.artwork_path);
+            if (item.edits.poster_key.isEmpty()) {
+                error = QObject::tr("海报无法读取，请选择较小的 PNG、JPEG 或 WebP 图片");
+                return false;
+            }
+        }
+    }
+    if (change.match && !item.edits.locked && (change.match->manual || !item.match.manual)) {
+        item.match = *change.match;
+        if (!change.artwork_bytes.isEmpty())
+            item.match.poster_key = store_download(request.storage, change.artwork_bytes);
+    }
+    return true;
 }
 
 QFileInfo find_art(const QString& base, const QString& folder, bool single)
@@ -205,6 +350,39 @@ void infer_episode(Entry& item)
     if (!item.info.season) item.info.season = match.captured(2).toInt();
     if (!item.info.episode) item.info.episode = match.captured(3).toInt();
 }
+
+struct FolderInfo {
+    bool single = false;
+    QMultiHash<QString, QString> subtitles;
+
+    void inspect(const QString& folder, const ScanRequest& request)
+    {
+        static const QSet<QString> types{"srt", "ass", "ssa", "vtt"};
+        static const QRegularExpression tag(QStringLiteral("^(?:[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,5})?|forced|default|CC)$"));
+        QDirIterator it(folder, QDir::Files | QDir::NoSymLinks | QDir::Readable);
+        int videos = 0;
+        while (it.hasNext() && !request.cancelled->load()) {
+            const auto path = it.next();
+            if (video_file(path)) {
+                ++videos;
+                continue;
+            }
+            auto info = it.fileInfo();
+            if (!types.contains(info.suffix().toLower()) || info.size() > 16 * 1024 * 1024
+                || subtitles.size() >= 10000) continue;
+            auto stem = info.completeBaseName();
+            // Support Film.srt, Film.zh-Hans.srt and Film.en.forced.srt.
+            // Do not allow a subtitle with a different directory or stem.
+            for (int parts = 0; parts <= 2; ++parts) {
+                subtitles.insert(path_key(stem), path);
+                const auto dot = stem.lastIndexOf('.');
+                if (dot <= 0 || !tag.match(stem.mid(dot + 1)).hasMatch()) break;
+                stem.truncate(dot);
+            }
+        }
+        single = videos == 1;
+    }
+};
 
 bool refresh_file(Entry& item, const ScanRequest& request, bool single)
 {
@@ -289,6 +467,7 @@ QString Entry::group_key() const
         if (season_dir.match(parent.dirName()).hasMatch()) parent = QDir(parent.absoluteFilePath(".."));
         return "tv:" + path_key(parent.absolutePath()) + '/' + info.show_title.simplified().toCaseFolded();
     }
+    if (!edits.version_group.isEmpty()) return "version:" + edits.version_group.simplified().toCaseFolded();
     for (const auto& type : {QStringLiteral("tmdb"), QStringLiteral("imdb")}) {
         auto it = info.ids.find(type);
         if (it != info.ids.end() && !it->second.isEmpty()) return "movie:" + type + ':' + it->second;
@@ -300,6 +479,7 @@ bool Entry::matches(const QString& text) const
 {
     return text.isEmpty() || title().contains(text, Qt::CaseInsensitive)
            || caption().contains(text, Qt::CaseInsensitive)
+           || edits.collection.contains(text, Qt::CaseInsensitive)
            || path.contains(text, Qt::CaseInsensitive);
 }
 
@@ -350,7 +530,9 @@ ScanResult scan(const ScanRequest& request)
         const auto key = path_key(path);
         if (key.contains("/.falcon-trash/") || QFileInfo(path).isSymLink()) return;
         found.insert(key);
-        auto& entry = files[key];
+        auto [it, added] = files.try_emplace(key);
+        auto& entry = it->second;
+        entry.discovered |= added;
         entry.path = QDir::cleanPath(path);
         entry.downloaded |= downloaded;
     };
@@ -381,7 +563,7 @@ ScanResult scan(const ScanRequest& request)
         return result;
     }
 
-    std::map<QString, bool> single;
+    std::map<QString, FolderInfo> folders;
     qint64 estimate = 0;
     for (auto& pair : files) {
         if (cancelled()) return result;
@@ -392,17 +574,12 @@ ScanResult scan(const ScanRequest& request)
         const bool visible = item.downloaded || found.contains(pair.first);
         if (request.local && visible && QFileInfo(item.path).isFile()) {
             const auto folder = QFileInfo(item.path).absolutePath();
-            auto [it, fresh] = single.emplace(folder, false);
-            if (fresh) {
-                int videos = 0;
-                QDirIterator neighbors(folder, QDir::Files | QDir::NoSymLinks);
-                while (neighbors.hasNext() && videos < 2) {
-                    if (cancelled()) return result;
-                    if (video_file(neighbors.next())) ++videos;
-                }
-                it->second = videos == 1;
-            }
-            one_video = it->second;
+            auto [it, fresh] = folders.try_emplace(folder);
+            if (fresh) it->second.inspect(folder, request);
+            if (cancelled()) return result;
+            one_video = it->second.single;
+            item.subtitles = it->second.subtitles.values(path_key(QFileInfo(item.path).completeBaseName()));
+            std::sort(item.subtitles.begin(), item.subtitles.end());
         }
         if (!visible) {
             item.available = false;
@@ -415,7 +592,15 @@ ScanResult scan(const ScanRequest& request)
         } else if (refresh_file(item, request, one_video)) {
             ++result.updated;
         }
-        if (request.clear_art) item.poster_key.clear();
+        if (request.clear_art) {
+            item.poster_key.clear();
+            item.match.poster_key.clear();
+        }
+        const auto change = request.changes.constFind(pair.first);
+        if (change != request.changes.cend() && !update_fields(item, request, *change, result.error))
+            return result;
+        if (item.available) item.resume_seconds = saved_position(request.storage, item);
+        estimate += item.edits.title.size() + item.edits.plot.size() + item.match.plot.size();
         estimate += item.info.plot.size() + item.path.size() + item.info.title.size();
         if (estimate > max_index_bytes) {
             result.error = QObject::tr("片库索引过大，请减少扫描目录");
@@ -432,7 +617,10 @@ ScanResult scan(const ScanRequest& request)
         result.error = QObject::tr("未能保存片库索引，已保留旧版本");
         return result;
     }
-    if (!cancelled()) maintain_art(request.storage, result.files, request.clear_art);
+    if (!cancelled()) {
+        maintain_art(request.storage, result.files);
+        for (auto& item : result.files) merge_metadata(item);
+    }
     return result;
 }
 } // namespace falcon::desktop::media

@@ -496,7 +496,9 @@ void MainWindow::play_media_file(const QString& path)
         QDesktopServices::openUrl(QUrl::fromLocalFile(path));
         return;
     }
-    if (!QProcess::startDetached(program, {QDir::toNativeSeparators(path)})) {
+    const auto arguments = player == 1 && my_library_page_
+        ? my_library_page_->mpv_arguments(path) : QStringList{QDir::toNativeSeparators(path)};
+    if (!QProcess::startDetached(program, arguments)) {
         // 播放器启动失败（未安装/路径失效）回退系统默认，不静默吞掉
         QDesktopServices::openUrl(QUrl::fromLocalFile(path));
     }

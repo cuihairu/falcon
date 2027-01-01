@@ -1177,6 +1177,18 @@ QWidget* SettingsPage::create_about_section_widget()
     notices_link->setOpenExternalLinks(true);
     layout->addWidget(notices_link);
 
+    auto* credit = new QHBoxLayout;
+    auto* tmdb = new QLabel(group);
+    tmdb->setAccessibleName(QStringLiteral("TMDB"));
+    tmdb->setPixmap(QIcon(":/icons/tmdb-blue-short.svg").pixmap(76, 10));
+    credit->addWidget(tmdb);
+    auto* tmdb_notice = new QLabel(QStringLiteral(
+        "This product uses the TMDB API but is not endorsed or certified by TMDB."), group);
+    tmdb_notice->setObjectName("cardInfoLabel");
+    tmdb_notice->setWordWrap(true);
+    credit->addWidget(tmdb_notice, 1);
+    layout->addLayout(credit);
+
     auto* notices = new QLabel(
         tr("本项目采用 Apache License 2.0，详见仓库根目录 LICENSE 与 THIRD-PARTY-NOTICES.md。"
            "复制内容保留构建信息与时区，不含目录、设备标识或凭据。"), group);

@@ -221,6 +221,11 @@ void MyLibraryPage::set_local_downloads(bool enabled)
     update_tasks({});
 }
 
+QStringList MyLibraryPage::mpv_arguments(const QString& path)
+{
+    return catalog_->mpv_arguments(path);
+}
+
 void MyLibraryPage::show_media_settings()
 {
     MediaSettingsDialog dialog(catalog_, this);

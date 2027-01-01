@@ -10,7 +10,7 @@ namespace falcon::desktop::proto {
 // and accessible names. A missing poster never initiates a network request.
 class CinemaCover final : public QAbstractButton {
 public:
-    CinemaCover(const media::Entry& entry, bool banner, int versions, QWidget* parent);
+    CinemaCover(const media::Entry& entry, bool banner, int versions, int variant, QWidget* parent);
     void set_art(const QImage& art);
     const QString& key() const { return entry_.poster_key; }
     QSize sizeHint() const override;

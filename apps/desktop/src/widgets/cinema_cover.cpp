@@ -21,17 +21,11 @@ constexpr std::array<Scene, 6> scenes{{
     {0x143b4e, 0xe3efe4, 0x143949}
 }};
 
-int variation(const QString& name)
-{
-    unsigned v = 0;
-    for (const auto ch : name) v = v * 31 + ch.unicode();
-    return static_cast<int>((v ^ (v >> 9)) % scenes.size());
-}
 } // namespace
 
-CinemaCover::CinemaCover(const media::Entry& entry, bool banner, int versions, QWidget* parent)
+CinemaCover::CinemaCover(const media::Entry& entry, bool banner, int versions, int variant, QWidget* parent)
     : QAbstractButton(parent), entry_(entry), banner_(banner), versions_(versions),
-      theme_(variation(entry.title()))
+      theme_(variant % static_cast<int>(scenes.size()))
 {
     setObjectName(banner ? "cinemaFeature" : "cinemaTile");
     setAccessibleName(tr("查看详情 · %1 %2").arg(entry.title(), entry.caption()));
@@ -166,15 +160,15 @@ void CinemaCover::paintEvent(QPaintEvent*)
         const int space = w * 3 / 5 - 20;
         auto label = entry_.available ? tr("本地文件") : tr("文件离线");
         if (!entry_.caption().isEmpty()) label += "   /   " + entry_.caption();
-        draw_text(p, {24, 21, space, 22}, label, 12, QColor(229, 239, 255));
-        draw_text(p, {23, 46, space, 41}, entry_.title(), 28, Qt::white, true);
+        draw_text(p, {24, h - 167, space, 22}, label, 12, QColor(229, 239, 255));
+        draw_text(p, {23, h - 142, space, 41}, entry_.title(), 28, Qt::white, true);
         auto desc = entry_.info.plot;
         if (desc.isEmpty()) desc = QFileInfo(entry_.path).fileName();
-        draw_text(p, {24, 92, space, 20}, desc, 13, QColor(235, 242, 255));
+        draw_text(p, {24, h - 96, space, 20}, desc, 13, QColor(235, 242, 255));
         p.setBrush(isDown() ? QColor("#ad3708") : QColor(underMouse() ? "#e45616" : "#c93f04"));
         p.setPen(Qt::NoPen);
-        p.drawRoundedRect(QRect(24, 129, 85, 34), 9, 9);
-        draw_text(p, {38, 129, 65, 34}, tr("查看详情"), 13, Qt::white, true);
+        p.drawRoundedRect(QRect(24, h - 59, 85, 34), 9, 9);
+        draw_text(p, {38, h - 59, 65, 34}, tr("查看详情"), 13, Qt::white, true);
     } else {
         const auto label = !entry_.available ? tr("离线") :
                            !entry_.info.show_title.isEmpty() ? tr("剧集") :
