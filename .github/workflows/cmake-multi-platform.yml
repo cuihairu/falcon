@@ -568,7 +568,7 @@ jobs:
 
       - name: Upload to Codecov
         timeout-minutes: 3
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           files: ${{ github.workspace }}/build-coverage/coverage.xml
           fail_ci_if_error: false
