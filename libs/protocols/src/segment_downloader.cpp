@@ -277,6 +277,8 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
     matches = matches && previous.eof() && !previous.bad() && recorded == segments_.size();
     previous.close();
 
+    if (!matches && config_.require_existing_layout)
+        throw FileIOException("Saved range layout changed during URL refresh; original segments kept");
     if (!matches) {
         // Workers independently probe the file tail. Never proceed with an
         // incompatible segment left in place, even if unlink failed.
@@ -312,6 +314,8 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
             if (sz <= 0) continue;
             Bytes downloaded = static_cast<Bytes>(sz);
             if (downloaded > segment->size()) {
+                if (config_.require_existing_layout)
+                    throw FileIOException("Saved segment exceeds the validated range");
                 file.close();
                 remove_segment_file_with_retry(segment_path);
                 continue;

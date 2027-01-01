@@ -210,6 +210,10 @@ public:
      */
     bool resume_task(TaskId id);
 
+    /// Compare the stopped attempt with the snapshot used by the metadata probe.
+    bool queue_replacement(const DownloadTask::Ptr& previous, const TaskSnapshot& expected,
+                           const DownloadTask::Ptr& next);
+
     /**
      * @brief 取消任务
      * @param id 任务ID

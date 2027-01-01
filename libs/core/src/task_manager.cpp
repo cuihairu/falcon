@@ -69,6 +69,11 @@ bool TaskManager::pause_task(TaskId id) {
     return impl_->pause_task(id);
 }
 
+bool TaskManager::queue_replacement(const DownloadTask::Ptr& previous, const TaskSnapshot& expected,
+                                    const DownloadTask::Ptr& next) {
+    return impl_->queue_replacement(previous, expected, next);
+}
+
 bool TaskManager::resume_task(TaskId id) {
     return impl_->resume_task(id);
 }

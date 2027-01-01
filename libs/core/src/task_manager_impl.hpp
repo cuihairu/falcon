@@ -327,6 +327,41 @@ public:
         return true;
     }
 
+    bool queue_replacement(const DownloadTask::Ptr& previous, const TaskSnapshot& expected,
+                           const DownloadTask::Ptr& next) {
+        if (!previous || !next || previous->id() != next->id() ||
+            next->status() != TaskStatus::Pending || next->output_path() != expected.output_path)
+            return false;
+        const auto id = previous->id();
+        std::scoped_lock lock(tasks_mutex_, queue_mutex_);
+        const auto it = tasks_.find(id);
+        if (draining_ || it == tasks_.end() || it->second != previous ||
+            queued_tasks_.count(id) || attempts_.count(id)) return false;
+        const auto now = previous->snapshot(node_id_);
+        if (now.status != expected.status || now.generation != expected.generation ||
+            now.revision != expected.revision || now.output_path != expected.output_path ||
+            (now.status != TaskStatus::Paused && now.status != TaskStatus::Failed)) return false;
+        const auto reservation = previous->output_reservation();
+        if (!reservation) return false;
+        bind_task_listener(next);
+        const auto sequence = ++queue_sequence_;
+        queued_tasks_.emplace(id, QueuedTask{sequence, now.priority, {}});
+        try {
+            schedule_task_locked(id, sequence, now.priority);
+        } catch (...) {
+            queued_tasks_.erase(id);
+            next->set_listener(nullptr);
+            throw;
+        }
+        next->set_output_reservation(reservation);
+        previous->set_listener(nullptr);
+        previous->bind_checkpoint_sink({}, {});
+        previous->set_output_reservation({});
+        it->second = next;
+        save_state_async();
+        return true;
+    }
+
     bool resume_task(TaskId id) {
         auto task = get_task(id);
         if (!task || task->status() != TaskStatus::Paused) return false;

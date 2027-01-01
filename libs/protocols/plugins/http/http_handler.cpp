@@ -42,7 +42,7 @@ std::string url_scope_fingerprint(const std::string& url) {
 
 bool partial_version_matches(const std::string& temp_path,
                              const std::string& url,
-                             const FileInfo& info) {
+                             const FileInfo& info, std::string& layout_scope) {
     const auto version = strong_content_version(info);
     const auto url_scope = url_scope_fingerprint(url);
     if (version.empty() || info.total_size == 0 || url_scope.empty()) return false;
@@ -51,14 +51,22 @@ bool partial_version_matches(const std::string& temp_path,
     std::uint64_t saved_size = 0;
     if (!(in >> saved_size >> std::quoted(saved_scope) >> std::quoted(saved_version)))
         return false;
-    return saved_size == info.total_size &&
-           saved_scope == url_scope &&
-           saved_version == version;
+    if (saved_size != info.total_size || saved_version != version ||
+        (saved_scope != url_scope && (info.resume_scope.empty() || saved_scope != info.resume_scope)))
+        return false;
+    std::string original;
+    if (in >> std::quoted(original)) {
+        if (!SegmentedPuller::is_sha256_hex(original)) return false;
+        layout_scope = original;
+    } else {
+        layout_scope = saved_scope;
+    }
+    return true;
 }
 
 void write_partial_version(const std::string& temp_path,
                            const std::string& url,
-                           const FileInfo& info) {
+                           const FileInfo& info, const std::string& layout_scope) {
     const auto version = strong_content_version(info);
     const auto sidecar = temp_path + ".version";
     const auto url_scope = url_scope_fingerprint(url);
@@ -68,8 +76,12 @@ void write_partial_version(const std::string& temp_path,
         return;
     }
     std::ofstream out(sidecar, std::ios::binary | std::ios::trunc);
-    if (out) out << info.total_size << ' ' << std::quoted(url_scope) << ' '
-                << std::quoted(version) << '\n';
+    if (out) {
+        out << info.total_size << ' ' << std::quoted(url_scope) << ' ' << std::quoted(version);
+        if (!layout_scope.empty() && layout_scope != url_scope)
+            out << ' ' << std::quoted(layout_scope);
+        out << '\n';
+    }
 }
 
 void clear_segment_artifacts(const std::string& temp_path) {
@@ -161,6 +173,7 @@ public:
 };
 
 struct HttpStreamCheckpoint {
+    std::string scope;
     Bytes prefix = 0;
     Bytes total = 0;
     std::string etag;
@@ -179,11 +192,13 @@ HttpStreamCheckpoint read_http_stream_checkpoint(
     const auto size = std::filesystem::file_size(temp, ec);
     if (!in.eof() || !is_strong_etag(record.etag) || record.prefix == 0 ||
         record.prefix >= record.total || ec || size < record.prefix ||
-        scope != url_scope_fingerprint(parameters.url) ||
+        (scope != url_scope_fingerprint(parameters.url) &&
+         (parameters.file_info.resume_scope.empty() || scope != parameters.file_info.resume_scope)) ||
         (parameters.file_info.total_size != 0 &&
          parameters.file_info.total_size != record.total) ||
         (is_strong_etag(parameters.file_info.etag) &&
          parameters.file_info.etag != record.etag)) return {};
+    record.scope = std::move(scope);
     return record;
 }
 
@@ -380,9 +395,12 @@ private:
         const auto checkpoint_path = temp_path + ".stream-checkpoint";
         std::error_code checkpoint_error;
         const auto resume = read_http_stream_checkpoint(temp_path, parameters_);
+        const bool renewed = !parameters_.file_info.resume_scope.empty();
+        if (renewed && !resume.prefix)
+            throw DownloadFailedException("Renewed URL no longer matches the saved HTTP checkpoint");
         if (!writes.write([&] {
                 if (resume.prefix) {
-                    std::filesystem::resize_file(temp_path, resume.prefix);
+                    if (!renewed) std::filesystem::resize_file(temp_path, resume.prefix);
                     return;
                 }
                 std::filesystem::remove(checkpoint_path, checkpoint_error);
@@ -443,7 +461,7 @@ private:
         }
         context.applied_rate = current_rate_limit(parameters_);
         curl_easy_setopt(curl, CURLOPT_URL, parameters_.url.c_str());
-        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, renewed ? 0L : 1L);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, resume.prefix
                          ? http_stream_range_callback : http_stream_write_callback);
@@ -479,6 +497,8 @@ private:
                 failure == http::RangeReadFailure::RangeMismatch ||
                 failure == http::RangeReadFailure::TotalMismatch ||
                 (result == CURLE_OK && failure == http::RangeReadFailure::BodyLengthMismatch);
+            if (incompatible && renewed)
+                throw DownloadFailedException("Renewed URL rejected the saved HTTP range; partial data kept");
             if (incompatible && !writes.write([&] {
                     std::filesystem::remove(checkpoint_path);
                     std::filesystem::resize_file(temp_path, 0);
@@ -574,13 +594,17 @@ public:
 
         const auto segmented_temp = parameters_.output_path + ".falcon.tmp";
         RangeWorkspace workspace(segmented_temp, parameters_.options.create_directory);
+        std::string layout_scope;
+        const bool renewed = !parameters_.file_info.resume_scope.empty();
         const bool resume = parameters_.options.resume_enabled &&
-            partial_version_matches(segmented_temp, parameters_.url, parameters_.file_info);
+            partial_version_matches(segmented_temp, parameters_.url, parameters_.file_info, layout_scope);
+        if (!resume && renewed)
+            throw DownloadFailedException("Renewed URL no longer matches the segment checkpoint");
         if (!resume) {
             clear_segment_artifacts(segmented_temp);
         }
         write_partial_version(segmented_temp, parameters_.url,
-                              parameters_.file_info);
+                              parameters_.file_info, layout_scope);
 
         SegmentConfig config;
         config.num_connections = parameters_.options.max_connections;
@@ -590,7 +614,9 @@ public:
         config.max_retries = parameters_.options.max_retries;
         config.retry_delay_ms = parameters_.options.retry_delay_seconds * 1000;
         config.adaptive_sizing = parameters_.options.adaptive_segment_sizing;
-        config.resume_version_key = url_scope_fingerprint(parameters_.url) + ":" +
+        config.require_existing_layout = renewed;
+        if (layout_scope.empty()) layout_scope = url_scope_fingerprint(parameters_.url);
+        config.resume_version_key = layout_scope + ":" +
                                     strong_content_version(parameters_.file_info);
         SegmentDownloader downloader(
             parameters_.file_info.total_size, resume,
@@ -876,7 +902,8 @@ public:
 
     [[nodiscard]] FileInfo get_file_info(const std::string& url,
                                           const DownloadOptions& options,
-                                          bool allow_unsupported_head = false) {
+                                          bool allow_unsupported_head = false,
+                                          bool follow_redirects = true) {
         if (!can_handle(url)) {
             throw NetworkException("Invalid URL: " + url);
         }
@@ -900,7 +927,7 @@ public:
         curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);  // HEAD request
         curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_callback);
         curl_easy_setopt(curl, CURLOPT_HEADERDATA, &header_data);
-        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, follow_redirects ? 1L : 0L);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, static_cast<long>(options.timeout_seconds));
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
         CurlHeaderList header_list;
@@ -920,6 +947,8 @@ public:
 
         curl_easy_cleanup(curl);
 
+        if (!follow_redirects && (response_code < 200 || response_code >= 300))
+            throw NetworkException("HTTP metadata probe failed");
         if (allow_unsupported_head && (response_code == 405 || response_code == 501)) {
             return info;
         }
@@ -969,6 +998,115 @@ public:
     }
 
 };
+
+RefreshPlan HttpHandler::validate_replacement(
+    const std::string& previous_url, const std::string& replacement_url,
+    const std::string& output_path, const DownloadOptions& options,
+    const std::string& confirmed_sha256, const std::string& previous_scope) {
+    RefreshPlan plan;
+#ifdef FALCON_USE_CURL
+    auto reject = [&](RefreshStatus status) {
+        plan.status = status;
+        return plan;
+    };
+    // Identical validators on unrelated hosts are not proof of identical
+    // content. An ETag alone can only renew a signed query on the same path.
+    const auto bare_path = [](const std::string& url) {
+        return url.substr(0, url.find_first_of("?#"));
+    };
+    const auto valid_url = [](const std::string& url) {
+        const auto first = url.find("://");
+        if (first == std::string::npos || url.size() > 16384 ||
+            std::any_of(url.begin(), url.end(), [](unsigned char c) {
+                return c <= 32 || c == 127 || c == '\\';
+            })) return false;
+        const auto authority = url.substr(first + 3, url.find_first_of("/?#", first + 3) - first - 3);
+        return !authority.empty() && authority.find('@') == std::string::npos;
+    };
+    if (!can_handle(replacement_url) || !valid_url(replacement_url))
+        return reject(RefreshStatus::InvalidUrl);
+    const auto& expected = options.expected_sha256;
+    if (!confirmed_sha256.empty() && !expected.empty() && confirmed_sha256 != expected)
+        return reject(RefreshStatus::ContentChanged);
+    const bool digest = SegmentedPuller::is_sha256_hex(expected) && confirmed_sha256 == expected;
+    if (!digest && bare_path(previous_url) != bare_path(replacement_url))
+        return reject(RefreshStatus::IdentityUnknown);
+
+    const auto temp = output_path + ".falcon.tmp";
+    const auto regular = [](const std::string& path) {
+        std::error_code ec;
+        return std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec));
+    };
+    const auto old_key = url_scope_fingerprint(previous_url);
+    if (old_key.empty()) return reject(RefreshStatus::IdentityUnknown);
+    Bytes saved_length = 0;
+    std::string saved_etag;
+    std::string scope;
+    if (regular(temp) && regular(temp + ".stream-checkpoint")) {
+        TransferSessionParameters original;
+        original.url = previous_url;
+        original.file_info.resume_scope = previous_scope;
+        original.options = options;
+        const auto checkpoint = read_http_stream_checkpoint(temp, original);
+        if (!checkpoint.prefix) return reject(RefreshStatus::NoCheckpoint);
+        saved_length = checkpoint.total;
+        saved_etag = checkpoint.etag;
+        scope = checkpoint.scope;
+        plan.stream = true;
+    } else if (regular(temp + ".version") && options.max_connections > 1) {
+        const auto directory = temp + ".parts";
+        std::error_code ec;
+        if (!std::filesystem::is_directory(std::filesystem::symlink_status(directory, ec)))
+            return reject(RefreshStatus::NoCheckpoint);
+        const auto base = (std::filesystem::path(directory) / "data.falcon.tmp").string();
+        if (!regular(base + ".segver")) return reject(RefreshStatus::NoCheckpoint);
+        std::ifstream sidecar(temp + ".version", std::ios::binary);
+        std::string version, manifest_scope;
+        if (!(sidecar >> saved_length >> std::quoted(scope) >> std::quoted(version))
+            || !saved_length || scope != old_key) return reject(RefreshStatus::NoCheckpoint);
+        if (sidecar >> std::quoted(manifest_scope)) {
+            if (!SegmentedPuller::is_sha256_hex(manifest_scope)) return reject(RefreshStatus::NoCheckpoint);
+            scope = manifest_scope;
+        }
+        if (version.rfind("etag:", 0) == 0 && is_strong_etag(version.substr(5))) {
+            saved_etag = version.substr(5);
+        } else if (!digest || version != "sha256:" + expected) {
+            return reject(RefreshStatus::IdentityUnknown);
+        }
+        std::ifstream manifest(base + ".segver", std::ios::binary);
+        std::string header, key;
+        if (!std::getline(manifest, header) || !std::getline(manifest, key)
+            || header != "Falcon-Ranges-1" || key != scope + ":" + version)
+            return reject(RefreshStatus::NoCheckpoint);
+    } else {
+        return reject(RefreshStatus::NoCheckpoint);
+    }
+
+    try {
+        plan.info = impl_->get_file_info(replacement_url, options, false, false);
+    } catch (const std::exception&) {
+        return reject(RefreshStatus::ProbeFailed);
+    }
+    if (!plan.info.supports_resume) return reject(RefreshStatus::RangeUnavailable);
+    if (!plan.info.total_size) return reject(RefreshStatus::IdentityUnknown);
+    if (plan.info.total_size != saved_length) return reject(RefreshStatus::ContentChanged);
+    if (!saved_etag.empty()) {
+        if (!is_strong_etag(plan.info.etag)) return reject(RefreshStatus::IdentityUnknown);
+        if (plan.info.etag != saved_etag) return reject(RefreshStatus::ContentChanged);
+    }
+    plan.info.expected_sha256 = expected;
+    plan.info.resume_scope = plan.stream ? scope : old_key;
+    plan.status = RefreshStatus::Validated;
+#else
+    (void)previous_url;
+    (void)replacement_url;
+    (void)output_path;
+    (void)options;
+    (void)confirmed_sha256;
+    (void)previous_scope;
+#endif
+    return plan;
+}
 
 HttpHandler::HttpHandler() : impl_(std::make_unique<Impl>()) {}
 

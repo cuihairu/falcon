@@ -48,6 +48,7 @@ endfunction()
 add_executable(falcon_protocols_tests
     unit/segment_downloader_test.cpp
     unit/segment_downloader_test_part2.cpp
+    unit/source_refresh_layout_test.cpp
     unit/segment_resume_105b_test.cpp
     unit/range_plan_test.cpp
     unit/incremental_download_test.cpp
@@ -204,6 +205,7 @@ if(CURL_FOUND)
 add_executable(falcon_http_tests
     unit/http_handler_test.cpp
     unit/http_handler_edges_test.cpp
+    unit/http_source_refresh_test.cpp
     unit/http_publish_barrier_test.cpp
     unit/http_native_sessions_test.cpp
     unit/http_handler_edges_test_part2.cpp

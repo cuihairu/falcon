@@ -107,6 +107,7 @@ struct SegmentConfig {
 
     /// Optional strong version key binding .seg checkpoint files (DLC-105b).
     std::string resume_version_key;
+    bool require_existing_layout = false;
 
     /// Connection timeout per segment
     std::size_t timeout_seconds = 30;

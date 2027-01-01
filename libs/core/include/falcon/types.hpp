@@ -75,6 +75,9 @@ struct FileInfo {
     /// verification never lacks its hash. Single-source paths never consume
     /// this field — behavior unchanged.
     std::string expected_sha256;
+    /// Opaque scope of a checkpoint validated by the transfer provider.
+    /// Empty for ordinary sessions. Never carries a signed URL.
+    std::string resume_scope;
 };
 
 /// Progress information

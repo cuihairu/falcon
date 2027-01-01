@@ -2,6 +2,7 @@
 
 #include <falcon/capability_query.hpp>
 #include <falcon/download_options.hpp>
+#include <falcon/source_refresh.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/event_dispatcher.hpp>
 #include <falcon/event_listener.hpp>
@@ -147,6 +148,14 @@ public:
     /// @param id Task ID
     /// @return true if resumed successfully
     bool resume_task(TaskId id);
+
+    /// Validate and resume a stopped HTTP task using a fresh signed URL.
+    /// The metadata probe may block. Call on the host's worker thread.
+    /// A different resource requires a trusted matching SHA-256 from the host.
+    /// After Queued, reacquire the task by ID. Earlier handles remain snapshots
+    /// of the stopped attempt and cannot update the replacement.
+    [[nodiscard]] RefreshStatus refresh_task_url(
+        TaskId id, const std::string& replacement_url, const std::string& confirmed_sha256 = {});
 
     /// Cancel a task
     /// @param id Task ID

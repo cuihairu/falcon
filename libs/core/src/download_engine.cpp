@@ -327,6 +327,71 @@ public:
         return task_manager_.pause_task(id);
     }
 
+    RefreshStatus refresh_task_url(TaskId id, const std::string& replacement_url,
+                                   const std::string& confirmed_sha256) {
+        auto previous = task_manager_.get_task(id);
+        if (!previous) return RefreshStatus::NotFound;
+        auto saved = previous->snapshot(task_manager_.node_id());
+        if (saved.status != TaskStatus::Paused && saved.status != TaskStatus::Failed)
+            return RefreshStatus::Busy;
+        const auto handler = previous->get_handler();
+        auto* provider = dynamic_cast<ISourceRefreshProvider*>(handler.get());
+        if (!provider || !previous->options().resume_enabled ||
+            previous->options().pull_multi_source) return RefreshStatus::Unsupported;
+        if (replacement_url.empty() || replacement_url == saved.url)
+            return RefreshStatus::InvalidUrl;
+        auto options = previous->options();
+        // A signed replacement link is self-contained. Never forward the
+        // old source's cookies, headers, login or referer to the probe or GET.
+        options.headers.clear();
+        options.referer.clear();
+        options.http_username.clear();
+        options.http_password.clear();
+        options.client_certificate.clear();
+        options.client_private_key.clear();
+        options.cookie_file.clear();
+        options.cookie_jar.clear();
+        options.user_agent = DownloadOptions{}.user_agent;
+        options.verify_ssl = true;
+
+        RefreshPlan plan;
+        try {
+            check_task_capability(replacement_url, options.protocol_hint);
+            auto* replacement = protocol_registry_.get_handler_for_url(replacement_url, options.protocol_hint);
+            if (replacement != handler.get()) return RefreshStatus::Unsupported;
+            plan = provider->validate_replacement(
+                saved.url, replacement_url, saved.output_path, options,
+                confirmed_sha256, previous->file_info().resume_scope);
+        } catch (const CapabilityDeniedException&) {
+            return RefreshStatus::CapabilityDenied;
+        } catch (const std::exception&) {
+            return RefreshStatus::ProbeFailed;
+        }
+        if (plan.status != RefreshStatus::Validated) return plan.status;
+        if (plan.info.total_size == 0 || plan.info.resume_scope.empty())
+            return RefreshStatus::IdentityUnknown;
+        if (saved.total_bytes && saved.total_bytes != plan.info.total_size)
+            return RefreshStatus::ContentChanged;
+
+        // Replacing the immutable task object keeps existing readers' URL and
+        // options references valid. The manager publishes the new handle only
+        // after checking that the probed generation is still quiescent.
+        if (plan.stream) options.max_connections = 1;
+        auto next = std::make_shared<DownloadTask>(id, replacement_url, options);
+        next->set_handler(handler);
+        next->set_output_path(saved.output_path);
+        next->set_file_info(plan.info);
+        next->set_priority(saved.priority);
+        const auto expected = saved;
+        saved.status = TaskStatus::Pending;
+        saved.total_bytes = plan.info.total_size;
+        if (!next->restore_checkpoint(saved)) return RefreshStatus::Busy;
+        if (config_.checkpoint_sink)
+            next->bind_checkpoint_sink(config_.checkpoint_sink, task_manager_.node_id());
+        return task_manager_.queue_replacement(previous, expected, next)
+            ? RefreshStatus::Queued : RefreshStatus::Busy;
+    }
+
     bool resume_task(TaskId id) {
         return task_manager_.resume_task(id);
     }
@@ -664,6 +729,11 @@ bool DownloadEngine::start_task(TaskId id) {
 
 bool DownloadEngine::pause_task(TaskId id) {
     return impl_->pause_task(id);
+}
+
+RefreshStatus DownloadEngine::refresh_task_url(
+    TaskId id, const std::string& replacement_url, const std::string& confirmed_sha256) {
+    return impl_->refresh_task_url(id, replacement_url, confirmed_sha256);
 }
 
 bool DownloadEngine::resume_task(TaskId id) {

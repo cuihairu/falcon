@@ -1,6 +1,7 @@
 #pragma once
 
 #include <falcon/protocol_handler.hpp>
+#include <falcon/source_refresh.hpp>
 
 #include <memory>
 
@@ -8,9 +9,14 @@ namespace falcon {
 namespace protocols {
 
 /// HTTP/HTTPS protocol handler using libcurl
-class HttpHandler : public IProtocolHandler, public ITransferSessionProvider {
+class HttpHandler : public IProtocolHandler, public ITransferSessionProvider,
+                    public ISourceRefreshProvider {
 public:
     HttpHandler();
+    RefreshPlan validate_replacement(
+        const std::string& previous_url, const std::string& replacement_url,
+        const std::string& output_path, const DownloadOptions& sanitized_options,
+        const std::string& confirmed_sha256, const std::string& previous_scope) override;
     ~HttpHandler() override;
 
     // Non-copyable

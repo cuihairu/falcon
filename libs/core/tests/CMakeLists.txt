@@ -67,6 +67,7 @@ add_executable(falcon_core_tests
     unit/download_engine_test.cpp
     unit/mixed_protocol_budget_stress_test.cpp
     unit/download_engine_api_test.cpp
+    unit/source_refresh_test.cpp
     unit/task_manager_api_test.cpp
     unit/task_manager_edges_test.cpp
     unit/version_test.cpp

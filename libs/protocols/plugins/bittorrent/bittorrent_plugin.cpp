@@ -20,6 +20,7 @@
 #ifdef FALCON_USE_LIBTORRENT
 #include <libtorrent/bdecode.hpp>
 #include <libtorrent/load_torrent.hpp>
+#include <libtorrent/version.hpp>
 #endif
 
 namespace falcon {
@@ -83,7 +84,14 @@ std::vector<ConnectionRow> connection_rows_from_handle(
     for (const auto& pi : peer_rows) {
         if (rows.size() >= kMaxConnectionRows) break;
         ConnectionRow row;
-        row.endpoint = pi.ip.address().to_string() + ":" + std::to_string(pi.ip.port());
+        // libtorrent 2.1 (ABI >= 4) removed peer_info::ip in favor of
+        // remote_endpoint(); libtorrent 2.0 still exposes only ip.
+#if LIBTORRENT_VERSION_NUM >= 20100
+        const auto endpoint = pi.remote_endpoint();
+#else
+        const auto& endpoint = pi.ip;
+#endif
+        row.endpoint = endpoint.address().to_string() + ":" + std::to_string(endpoint.port());
         row.client = pi.client;
         row.source = peer_source_label(pi);
         row.status = peer_status_label(pi);
