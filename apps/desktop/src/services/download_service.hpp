@@ -16,6 +16,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <chrono>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
@@ -149,6 +150,9 @@ private:
     void worker_loop();
     /// 与上一轮快照对比，发出完成/失败事件
     void publish_transitions(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
+    /// Smooth the displayed speed so brief empty sampling windows do not
+    /// flash 0 B/s between real transfer samples. Worker thread only.
+    void smooth_display_speeds(std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
 
     std::unique_ptr<IDownloadBackend> backend_;
 
@@ -169,6 +173,14 @@ private:
 
     /// worker 线程私有：上一轮快照（按 id 索引）
     std::map<falcon::TaskId, falcon::daemon::rpc::TaskSnapshot> last_snapshot_;
+
+    /// worker 线程私有：显示速度平滑状态
+    struct SpeedSmoothing {
+        std::uint64_t smoothed = 0;
+        std::chrono::steady_clock::time_point last_nonzero{};
+        std::chrono::steady_clock::time_point last_sample{};
+    };
+    std::map<falcon::TaskId, SpeedSmoothing> speed_smoothing_;
 };
 
 } // namespace falcon::desktop

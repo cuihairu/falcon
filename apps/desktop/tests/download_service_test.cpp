@@ -26,6 +26,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <thread>
 #include <utility>
@@ -36,7 +37,7 @@ namespace {
 namespace rpc = falcon::daemon::rpc;
 using falcon::desktop::DownloadService;
 
-class FakeBackend final : public falcon::desktop::IDownloadBackend
+class FakeBackend : public falcon::desktop::IDownloadBackend
 {
 public:
     explicit FakeBackend(std::vector<rpc::TaskSnapshot> snapshots)
@@ -352,6 +353,124 @@ TEST_F(DownloadServicePurgeTest, BackendTrashRoutesRemoteOperations)
     EXPECT_EQ(remote->trash_restore_ids_, std::vector<falcon::TaskId>{42});
     EXPECT_EQ(remote->trash_purge_ids_, std::vector<falcon::TaskId>{42});
     EXPECT_EQ(remote->trash_clear_calls_, 1);
+}
+
+class ScriptedBackend final : public FakeBackend {
+public:
+    explicit ScriptedBackend(std::function<std::vector<rpc::TaskSnapshot>(int)> provider)
+        : FakeBackend({}), provider_(std::move(provider)) {}
+
+    std::vector<rpc::TaskSnapshot> fetch_tasks() override {
+        return provider_(++calls_);
+    }
+
+    int calls_ = 0;
+private:
+    std::function<std::vector<rpc::TaskSnapshot>(int)> provider_;
+};
+
+// Brief empty sampling windows from a protocol handler must not flash 0 B/s
+// in the UI while the task is still actively downloading.
+TEST(DownloadServiceSpeedTest, BriefZeroSamplesDoNotFlashZeroSpeed)
+{
+    auto backend = std::make_unique<ScriptedBackend>([](int call) {
+        rpc::TaskSnapshot snap;
+        snap.id = 7;
+        snap.status = falcon::TaskStatus::Downloading;
+        snap.speed = (call % 2 == 0) ? 0 : 1000000;
+        return std::vector<rpc::TaskSnapshot>{snap};
+    });
+    DownloadService service(std::move(backend), {});
+    std::mutex mutex;
+    std::vector<std::uint64_t> speeds;
+    QObject::connect(&service, &DownloadService::tasks_refreshed,
+                     &service, [&](const std::vector<rpc::TaskSnapshot>& tasks) {
+                         std::lock_guard<std::mutex> lock(mutex);
+                         for (const auto& snap : tasks) speeds.push_back(snap.speed);
+                     }, Qt::DirectConnection);
+    service.start(250);
+    ASSERT_TRUE(spin_until([&] {
+        std::lock_guard<std::mutex> lock(mutex);
+        return speeds.size() >= 6;
+    }));
+    service.stop();
+    std::vector<std::uint64_t> samples;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        samples = speeds;
+    }
+    ASSERT_GE(samples.size(), 6u);
+    for (const auto speed : samples) {
+        EXPECT_GT(speed, 0u) << "raw zero sample must not be published as 0 B/s";
+    }
+}
+
+// A sustained stall still reaches 0 B/s after the hold window expires.
+TEST(DownloadServiceSpeedTest, SustainedZeroSamplesDecayToZero)
+{
+    auto backend = std::make_unique<ScriptedBackend>([](int call) {
+        rpc::TaskSnapshot snap;
+        snap.id = 8;
+        snap.status = falcon::TaskStatus::Downloading;
+        snap.speed = call <= 2 ? 1000000 : 0;
+        return std::vector<rpc::TaskSnapshot>{snap};
+    });
+    DownloadService service(std::move(backend), {});
+    std::mutex mutex;
+    std::vector<std::uint64_t> speeds;
+    QObject::connect(&service, &DownloadService::tasks_refreshed,
+                     &service, [&](const std::vector<rpc::TaskSnapshot>& tasks) {
+                         std::lock_guard<std::mutex> lock(mutex);
+                         for (const auto& snap : tasks) speeds.push_back(snap.speed);
+                     }, Qt::DirectConnection);
+    service.start(250);
+    ASSERT_TRUE(spin_until([&] {
+        std::lock_guard<std::mutex> lock(mutex);
+        return !speeds.empty() && speeds.back() == 0;
+    }, 5000));
+    service.stop();
+    std::vector<std::uint64_t> samples;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        samples = speeds;
+    }
+    ASSERT_GE(samples.size(), 2u);
+    EXPECT_GT(samples.front(), 0u);
+    EXPECT_EQ(samples.back(), 0u);
+}
+
+// Paused or finished tasks must immediately show the backend's zero speed.
+TEST(DownloadServiceSpeedTest, PausedTaskClearsSmoothedSpeed)
+{
+    auto backend = std::make_unique<ScriptedBackend>([](int call) {
+        rpc::TaskSnapshot snap;
+        snap.id = 9;
+        snap.status = call <= 2 ? falcon::TaskStatus::Downloading
+                                : falcon::TaskStatus::Paused;
+        snap.speed = call <= 2 ? 1000000 : 0;
+        return std::vector<rpc::TaskSnapshot>{snap};
+    });
+    DownloadService service(std::move(backend), {});
+    std::mutex mutex;
+    std::vector<std::uint64_t> speeds;
+    QObject::connect(&service, &DownloadService::tasks_refreshed,
+                     &service, [&](const std::vector<rpc::TaskSnapshot>& tasks) {
+                         std::lock_guard<std::mutex> lock(mutex);
+                         for (const auto& snap : tasks) speeds.push_back(snap.speed);
+                     }, Qt::DirectConnection);
+    service.start(250);
+    ASSERT_TRUE(spin_until([&] {
+        std::lock_guard<std::mutex> lock(mutex);
+        return speeds.size() >= 4;
+    }));
+    service.stop();
+    std::vector<std::uint64_t> samples;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        samples = speeds;
+    }
+    ASSERT_GE(samples.size(), 4u);
+    EXPECT_EQ(samples.back(), 0u);
 }
 
 } // namespace

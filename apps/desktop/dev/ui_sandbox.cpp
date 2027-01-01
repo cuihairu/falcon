@@ -46,9 +46,11 @@
 #include "sandbox_previews.hpp"
 #include "pages/my_library_page.hpp"
 
+#include <QContextMenuEvent>
 #include <QGuiApplication>
 #include <QMenu>
 #include <QScreen>
+#include <QTableWidget>
 #include <QTimer>
 
 int main(int argc, char** argv)
@@ -253,36 +255,6 @@ int main(int argc, char** argv)
 
     ThemeManager theme;
 
-    // Capture a real native QMenu popup on a desktop platform so rounded
-    // corners and the drop shadow can be inspected outside offscreen renders.
-    if (real_menu_mode) {
-        theme.set_theme(ThemeType::Light);
-        QWidget anchor;
-        anchor.setFixedSize(420, 260);
-        anchor.setStyleSheet(QStringLiteral("background: #f6f4f1;"));
-        anchor.show();
-        QMenu menu(QStringLiteral("任务菜单"), &anchor);
-        menu.addAction(QStringLiteral("暂停下载"));
-        menu.addAction(QStringLiteral("打开文件夹"));
-        auto* submenu = menu.addMenu(QStringLiteral("移动到…"));
-        submenu->addAction(QStringLiteral("默认目录"));
-        QTimer::singleShot(150, [&]() {
-            menu.popup(anchor.mapToGlobal(QPoint(60, 60)));
-        });
-        QTimer::singleShot(500, [&]() {
-            if (auto* screen = QGuiApplication::primaryScreen()) {
-                const QRect rect = menu.geometry().adjusted(-20, -20, 20, 20);
-                const QPixmap shot = screen->grabWindow(0, rect.x(), rect.y(),
-                                                        rect.width(), rect.height());
-                shot.save(QDir(out_dir).filePath(QStringLiteral("real-context-menu.png")));
-            }
-            menu.close();
-            anchor.close();
-            QApplication::quit();
-        });
-        return app.exec();
-    }
-
     // --settings-shots <目录>：逐个设置分组截图（行式布局/分隔线/分段器底纹验收）
     if (argc > 1 && qstrcmp(argv[1], "--settings-shots") == 0) {
         const QString out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -356,6 +328,43 @@ int main(int argc, char** argv)
     };
 
     shell.download->update_tasks(demo_tasks());
+
+    // Capture the real DownloadPage context menu on a desktop platform so the
+    // actual popup surface, icons, and submenu can be inspected outside offscreen.
+    if (real_menu_mode) {
+        theme.set_theme(ThemeType::Light);
+        shell.download->set_view_mode(DownloadViewMode::Downloading);
+        shell.download->set_display_style(TaskDisplayStyle::Table);
+        shell.root->resize(1120, 720);
+        if (auto* side = shell.root->findChild<SideBar*>()) {
+            side->activate_page(QStringLiteral("download-card"));
+        }
+        shell.root->show();
+        shell.download->update_tasks(demo_tasks());
+        app.processEvents();
+        auto* table = shell.download->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+        if (!table) return 2;
+        QTimer::singleShot(200, [&]() {
+            const QPoint cell = table->viewport()->rect().topLeft() + QPoint(60, 20);
+            const QPoint global = table->viewport()->mapToGlobal(cell);
+            QContextMenuEvent ev(QContextMenuEvent::Mouse, cell, global);
+            QApplication::sendEvent(table->viewport(), &ev);
+        });
+        QTimer::singleShot(600, [&]() {
+            if (auto* popup = qApp->activePopupWidget()) {
+                if (auto* screen = QGuiApplication::primaryScreen()) {
+                    const QRect rect = popup->geometry().adjusted(-20, -20, 20, 20);
+                    screen->grabWindow(0, rect.x(), rect.y(), rect.width(), rect.height())
+                        .save(QDir(out_dir).filePath(QStringLiteral("real-context-menu.png")));
+                }
+                popup->close();
+            }
+            shell.root->close();
+            QApplication::quit();
+        });
+        return app.exec();
+    }
+
     shell.trash->set_entries(demo_trash_entries());
     if (auto* status = shell.root->findChild<StatusBar*>()) {
         status->set_download_speed(15370000);

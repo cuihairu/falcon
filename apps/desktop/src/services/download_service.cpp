@@ -441,6 +441,7 @@ void DownloadService::worker_loop()
         // 后端故障不杀进程,本轮跳过等下个周期重试
         try {
             auto tasks = backend_->fetch_tasks();
+            smooth_display_speeds(tasks);
             publish_transitions(tasks);
             emit tasks_refreshed(tasks);
             if (auto stats = backend_->fetch_stats()) {
@@ -451,6 +452,52 @@ void DownloadService::worker_loop()
         }
 
         lock.lock();
+    }
+}
+
+void DownloadService::smooth_display_speeds(
+    std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks)
+{
+    // A protocol handler computes speed over a short window (200ms for HTTP).
+    // When that window happens to contain no payload bytes, the raw sample is
+    // 0 even though the transfer is healthy. Hold the last non-zero display
+    // speed across brief gaps and decay only after a sustained stall.
+    constexpr auto kHoldWindow = std::chrono::milliseconds(1500);
+    constexpr auto kMinSampleGap = std::chrono::milliseconds(200);
+    constexpr std::uint64_t kHistoryWeight = 3;
+    const auto now = std::chrono::steady_clock::now();
+    std::map<falcon::TaskId, bool> live;
+    for (auto& snap : tasks) {
+        const bool active = snap.status == falcon::TaskStatus::Downloading ||
+                            snap.status == falcon::TaskStatus::Preparing;
+        live[snap.id] = active;
+        if (!active) {
+            speed_smoothing_.erase(snap.id);
+            continue;
+        }
+        auto& state = speed_smoothing_[snap.id];
+        if (now - state.last_sample < kMinSampleGap) {
+            snap.speed = state.smoothed;
+            continue;
+        }
+        state.last_sample = now;
+        if (snap.speed > 0) {
+            state.smoothed = state.smoothed > 0
+                ? (state.smoothed * kHistoryWeight + snap.speed) / (kHistoryWeight + 1)
+                : snap.speed;
+            state.last_nonzero = now;
+        } else if (state.smoothed > 0 &&
+                   now - state.last_nonzero >= kHoldWindow) {
+            state.smoothed = 0;
+        }
+        snap.speed = state.smoothed;
+    }
+    for (auto it = speed_smoothing_.begin(); it != speed_smoothing_.end();) {
+        if (!live.count(it->first)) {
+            it = speed_smoothing_.erase(it);
+        } else {
+            ++it;
+        }
     }
 }
 
