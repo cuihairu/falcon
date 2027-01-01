@@ -1300,7 +1300,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create Nightly Release
-        uses: softprops/action-gh-release@v3.1.0
+        uses: softprops/action-gh-release@v3.1.1
         with:
           tag_name: nightly
           name: Nightly Build (${{ steps.version.outputs.version }})
