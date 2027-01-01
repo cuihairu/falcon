@@ -21,6 +21,7 @@ on:
       - 'third_party/**'
       - 'ports/**'
       - 'examples/**'
+      - 'scripts/verify_desktop_build_parallelism.py'
       - '.github/workflows/cmake-multi-platform.yml'
       - '!**/*.md'
   pull_request:
@@ -43,6 +44,7 @@ on:
       - 'third_party/**'
       - 'ports/**'
       - 'examples/**'
+      - 'scripts/verify_desktop_build_parallelism.py'
       - '.github/workflows/cmake-multi-platform.yml'
       - '!**/*.md'
 
@@ -96,6 +98,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      - name: Check Unix build parallelism
+        if: runner.os == 'Linux' && matrix.c_compiler == 'gcc' && matrix.build_type == 'Release'
+        run: |
+          python3 scripts/verify_desktop_build_parallelism.py --self-test
+          python3 scripts/verify_desktop_build_parallelism.py --workflow .github/workflows/cmake-multi-platform.yml
 
       - name: Install dependencies (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
@@ -322,7 +330,14 @@ jobs:
         # Windows 侧 BT 插件 TU 吞 libtorrent 重头（session.hpp 级），编译
         # 时间上探；Unix 侧走系统包不受影响（抬高只是放帽，不改变实际时长）
         timeout-minutes: 40
-        run: cmake --build ${{ steps.strings.outputs.build-output-dir }} --config ${{ matrix.build_type }} --parallel
+        # Unix Makefiles 将裸 --parallel 转为不限任务数的 make -j。
+        # 与桌面构建一样限制编译/链接并发，保留 Windows 的 MSBuild 默认设置。
+        shell: bash
+        run: |
+          PAR="--parallel"
+          if [ "${{ runner.os }}" = "Linux" ]; then PAR="--parallel 2"; fi
+          if [ "${{ runner.os }}" = "macOS" ]; then PAR="--parallel 2"; fi
+          cmake --build "${{ steps.strings.outputs.build-output-dir }}" --config "${{ matrix.build_type }}" $PAR
 
       - name: Test
         timeout-minutes: 15
