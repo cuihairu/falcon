@@ -111,6 +111,11 @@ def dsym_uuid(path: Path) -> str:
                 return line.split("UUID:", 1)[1].strip()
     except Exception:
         pass
+    if path.is_dir():
+        dwarf = path / "Contents" / "Resources" / "DWARF" / path.name[:-5]
+        if dwarf.is_file():
+            return "sha256:" + sha256(dwarf)
+        return ""
     return "sha256:" + sha256(path)
 
 
@@ -263,10 +268,17 @@ def collect_macos(root: Path, out: Path, platform: str, arch: str, commit: str):
         target = target_dir / (module + ".dSYM")
         if target.exists():
             shutil.rmtree(target)
-        result = subprocess.run(
-            ["dsymutil", str(binaries[0]), "-o", str(target)],
-            capture_output=True, text=True, timeout=600, check=False,
-        )
+        try:
+            result = subprocess.run(
+                ["dsymutil", str(binaries[0]), "-o", str(target)],
+                capture_output=True, text=True, timeout=600, check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            print(
+                f"dsymutil unavailable for {binaries[0]}: {error}",
+                file=sys.stderr,
+            )
+            continue
         if result.returncode != 0 or not target.exists():
             print(
                 f"dsymutil failed for {binaries[0]}: {result.stderr.strip()}",
