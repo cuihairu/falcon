@@ -179,24 +179,64 @@ def collect_windows(root: Path, out: Path, platform: str, arch: str, commit: str
     return entries
 
 
+REQUIRED_MODULES = ("falcon-desktop", "falcon-daemon")
+
+
+def macos_module_name(dsym_name: str) -> str:
+    """Map a .dSYM directory name to its module name.
+
+    CMake may name a bundle target's dSYM `falcon-desktop.app.dSYM`; strip
+    both the .dSYM suffix and the bundle extension so the module stays
+    `falcon-desktop`.
+    """
+    module = dsym_name[:-5] if dsym_name.endswith(".dSYM") else dsym_name
+    if module.endswith(".app"):
+        module = module[:-4]
+    return module
+
+
+def macos_binaries(root: Path, module: str) -> list[Path]:
+    """Find the built executable for a module (plain binary or .app bundle)."""
+    bin_dir = root / "bin"
+    found: list[Path] = []
+    direct = bin_dir / module
+    if direct.is_file():
+        found.append(direct)
+    if bin_dir.is_dir():
+        for bundle in sorted(bin_dir.glob("*.app")):
+            exe_dir = bundle / "Contents" / "MacOS"
+            if not exe_dir.is_dir():
+                continue
+            for exe in sorted(exe_dir.iterdir()):
+                if exe.is_file() and exe.name == module:
+                    found.append(exe)
+    return found
+
+
 def collect_macos(root: Path, out: Path, platform: str, arch: str, commit: str):
     entries = []
+    found_modules: set[str] = set()
+    excluded = {out.resolve()}
     for current, dirs, _files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in {
-            "vcpkg_installed", "CMakeFiles", "Testing", ".git",
-        }]
+        current_path = Path(current).resolve()
+        dirs[:] = [
+            d for d in dirs
+            if d not in {"vcpkg_installed", "CMakeFiles", "Testing", ".git"}
+            and (current_path / d).resolve() not in excluded
+        ]
         for name in list(dirs):
             if not name.endswith(".dSYM"):
                 continue
             source = Path(current) / name
             dirs.remove(name)
-            module = name[:-5]
+            module = macos_module_name(name)
             target_dir = out / "dsym"
             target_dir.mkdir(parents=True, exist_ok=True)
             target = target_dir / name
             if target.exists():
                 shutil.rmtree(target)
             shutil.copytree(source, target)
+            found_modules.add(module)
             entries.append({
                 "module": module,
                 "platform": platform,
@@ -208,6 +248,42 @@ def collect_macos(root: Path, out: Path, platform: str, arch: str, commit: str):
                                else "",
                 "artifact": str(target.relative_to(out)).replace("\\", "/"),
             })
+
+    # A Release build without -g emits no dSYM and CMake's Unix Makefiles
+    # generator does not run dsymutil. Fall back to running dsymutil on the
+    # built binaries so the archive keeps the required modules.
+    for module in REQUIRED_MODULES:
+        if module in found_modules:
+            continue
+        binaries = macos_binaries(root, module)
+        if not binaries:
+            continue
+        target_dir = out / "dsym"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / (module + ".dSYM")
+        if target.exists():
+            shutil.rmtree(target)
+        result = subprocess.run(
+            ["dsymutil", str(binaries[0]), "-o", str(target)],
+            capture_output=True, text=True, timeout=600, check=False,
+        )
+        if result.returncode != 0 or not target.exists():
+            print(
+                f"dsymutil failed for {binaries[0]}: {result.stderr.strip()}",
+                file=sys.stderr,
+            )
+            continue
+        entries.append({
+            "module": module,
+            "platform": platform,
+            "arch": arch,
+            "commit": commit,
+            "debug_id": dsym_uuid(target),
+            "file_sha256": sha256(target / "Contents" / "Info.plist")
+                           if (target / "Contents" / "Info.plist").exists()
+                           else "",
+            "artifact": str(target.relative_to(out)).replace("\\", "/"),
+        })
     return entries
 
 
@@ -288,6 +364,14 @@ def self_test() -> int:
         if target.read_bytes() != b"desktop":
             print("collect_symbols self-test: normal copy failed", file=sys.stderr)
             return 1
+        if macos_module_name("falcon-desktop.app.dSYM") != "falcon-desktop":
+            print("collect_symbols self-test: bundle dSYM module name failed",
+                  file=sys.stderr)
+            return 1
+        if macos_module_name("falcon-daemon.dSYM") != "falcon-daemon":
+            print("collect_symbols self-test: plain dSYM module name failed",
+                  file=sys.stderr)
+            return 1
     print("collect_symbols self-test: allow 1/1, forbid 2/2")
     return 0
 
@@ -324,7 +408,7 @@ def main() -> int:
         entries = collect_linux(root, out, platform, args.arch, args.commit)
 
     modules = {entry["module"] for entry in entries}
-    missing = {"falcon-desktop", "falcon-daemon"} - modules
+    missing = set(REQUIRED_MODULES) - modules
     if missing:
         raise SystemExit(
             "required symbol modules missing: " + ", ".join(sorted(missing)))
