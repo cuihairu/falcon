@@ -17,8 +17,17 @@
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#include <process.h>
+#define FALCON_PLUGCAT_TEST_PID _getpid()
+#else
+#include <unistd.h>
+#define FALCON_PLUGCAT_TEST_PID getpid()
+#endif
 
 namespace falcon::drives {
 namespace {
@@ -119,9 +128,15 @@ struct Fixture {
     std::string payload_v1 = "falcon-plugin-v1-payload";
     std::string payload_v2 = "falcon-plugin-v2-payload-different-length";
 
+    // CTest runs every gtest_discover_tests entry in a separate process. Include
+    // the process id so concurrent fixtures never share and remove the same
+    // trust-store directory during a parallel test run.
     Fixture()
         : root(fs::temp_directory_path() /
                ("plugcat003-" +
+                std::to_string(static_cast<unsigned long long>(
+                    FALCON_PLUGCAT_TEST_PID)) +
+                "-" +
                 std::to_string(std::chrono::steady_clock::now()
                                    .time_since_epoch()
                                    .count()) +
@@ -232,8 +247,10 @@ struct Fixture {
     CatalogReleaseInstaller installer() {
         const auto fn = fetch();
         RemoteCatalogBrowser browser(trust_store, fn, now);
-        std::string ignored;
-        browser.load(ignored);
+        std::string error;
+        if (!browser.load(error) || browser.trust_roots().empty()) {
+            throw std::runtime_error("failed to load test trust store: " + error);
+        }
         return CatalogReleaseInstaller(browser, fn, plugins.string(),
                                        quarantine.string(), now, "1.0.0");
     }
@@ -418,6 +435,31 @@ TEST(CatalogReleaseInstallerTest, PromoteFailureRollsBackAndReadbackDetectsTampe
     tamper.close();
     EXPECT_FALSE(installer.readback_active_version("demo-drive", {}, version, diagnostic));
     EXPECT_EQ(diagnostic, "active_payload_digest_mismatch");
+}
+
+TEST(CatalogReleaseInstallerTest, ConfirmRequiresLoadedTrustRoot) {
+    Fixture f;
+    const auto fn = f.fetch();
+    {
+        std::ofstream empty(f.trust_store, std::ios::binary | std::ios::trunc);
+        empty << R"({"schema_version":1,"roots":[]})";
+    }
+    RemoteCatalogBrowser empty_browser(f.trust_store, fn, f.now);
+    std::string error;
+    ASSERT_TRUE(empty_browser.load(error)) << error;
+    ASSERT_TRUE(empty_browser.trust_roots().empty());
+    CatalogReleaseInstaller installer(empty_browser, fn, f.plugins.string(),
+                                      f.quarantine.string(), f.now, "1.0.0");
+    EXPECT_FALSE(installer.confirm(f.confirmation(), error));
+    EXPECT_EQ(error, "no_trust_root");
+
+    {
+        std::ofstream broken(f.trust_store, std::ios::binary | std::ios::trunc);
+        broken << "{not json";
+    }
+    RemoteCatalogBrowser broken_browser(f.trust_store, fn, f.now);
+    EXPECT_FALSE(broken_browser.load(error));
+    EXPECT_EQ(error, "invalid_trust_store");
 }
 
 } // namespace
