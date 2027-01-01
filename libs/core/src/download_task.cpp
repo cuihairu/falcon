@@ -33,6 +33,7 @@ float DownloadTask::progress() const noexcept {
 }
 
 Duration DownloadTask::elapsed() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (start_time_ == TimePoint{}) {
         return Duration::zero();
     }
@@ -40,6 +41,11 @@ Duration DownloadTask::elapsed() const noexcept {
         return last_progress_time_ - start_time_;
     }
     return std::chrono::steady_clock::now() - start_time_;
+}
+
+TimePoint DownloadTask::start_time() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return start_time_;
 }
 
 Duration DownloadTask::estimated_remaining() const noexcept {
@@ -467,6 +473,7 @@ void DownloadTask::clear_write_barrier(TaskGeneration generation) {
 }
 
 void DownloadTask::mark_started() {
+    std::lock_guard<std::mutex> lock(mutex_);
     start_time_ = std::chrono::steady_clock::now();
     last_progress_time_ = start_time_;
 }

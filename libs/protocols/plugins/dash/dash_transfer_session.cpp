@@ -333,9 +333,6 @@ void DashTransferSession::run(TransferEventEmitter& events,
     if (manifest.duration_seconds <= 0 || video.segment_duration_seconds <= 0) {
         throw std::runtime_error("DASH manifest has no finite VoD duration");
     }
-    const auto segment_count = static_cast<std::size_t>(std::ceil(
-        manifest.duration_seconds / video.segment_duration_seconds));
-    if (segment_count == 0) throw std::runtime_error("DASH manifest has no segments");
 
     std::atomic<std::uint64_t> received{0};
     auto fetch_counted = [&](const std::string& url, std::size_t limit) {
@@ -345,10 +342,18 @@ void DashTransferSession::run(TransferEventEmitter& events,
         return body;
     };
     auto fetch_track = [&](const std::string& init_url, const DashRepresentation& rep) {
+        // Each representation carries its own segment duration; an audio
+        // AdaptationSet can differ from video, so count per representation.
+        if (rep.segment_duration_seconds <= 0) {
+            throw std::runtime_error("DASH representation has no segment duration");
+        }
+        const auto track_segments = static_cast<std::size_t>(std::ceil(
+            manifest.duration_seconds / rep.segment_duration_seconds));
+        if (track_segments == 0) throw std::runtime_error("DASH manifest has no segments");
         auto init = fetch_counted(init_url, 64 * 1024 * 1024);
         std::vector<Bytes> segments;
-        segments.reserve(segment_count);
-        for (std::size_t i = 0; i < segment_count; ++i) {
+        segments.reserve(track_segments);
+        for (std::size_t i = 0; i < track_segments; ++i) {
             if (cancelled()) return std::pair<Bytes, std::vector<Bytes>>{};
             const auto url = dash_segment_url(rep, rep.start_number + i);
             segments.push_back(fetch_counted(url, 256 * 1024 * 1024));

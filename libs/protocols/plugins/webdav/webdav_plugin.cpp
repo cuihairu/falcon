@@ -385,12 +385,14 @@ public:
             if (!file_ok) throw FileIOException("WebDAV: failed to flush output: " + temp_path);
 
             if (response_code >= 400) {
-                std::error_code ec;
-                std::filesystem::remove(temp_path, ec);
                 if (response_code < 500) {
+                    std::error_code ec;
+                    std::filesystem::remove(temp_path, ec);
                     throw NetworkException("WebDAV: server returned HTTP " +
                                            std::to_string(response_code));
                 }
+                // 5xx is retried by the loop below: keep the temp file so the
+                // next attempt resumes instead of restarting from byte 0.
             }
 
             if (result == CURLE_OK && response_code < 400) {

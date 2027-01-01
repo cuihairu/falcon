@@ -316,13 +316,13 @@ bool WebSocketRpcClient::connect() {
 void WebSocketRpcClient::disconnect() {
     {
         std::lock_guard<std::mutex> lock(connect_mutex_);
+        connected_.store(false);
         const int fd = fd_.exchange(-1);
         if (fd >= 0) {
             socket_shutdown(fd); // 唤醒阻塞在 recv 的会话线程
         }
     }
     join_reader();
-    connected_.store(false);
 }
 
 void WebSocketRpcClient::join_reader() {
@@ -381,8 +381,10 @@ void WebSocketRpcClient::session_loop(int fd, std::string leftover) {
         parser.feed(buf.data(), static_cast<std::size_t>(n));
     }
 
-    socket_close(fd);
+    // Publish fd_ = -1 before closing so no concurrent send/shutdown path
+    // can operate on a closed (possibly reused) descriptor.
     fd_.store(-1);
+    socket_close(fd);
     connected_.store(false);
     fail_pending(-32000, "connection closed");
 }
@@ -431,13 +433,23 @@ void WebSocketRpcClient::dispatch_message(const std::string& payload) {
     // 持锁调用：handler setter 返回后不会再有在途调用。
     // handler 内允许调用 call()（不取 handler_mutex_），但不允许 disconnect()。
     std::lock_guard<std::mutex> lock(handler_mutex_);
-    if (handler_) handler_(method, params_text);
+    if (handler_) {
+        try {
+            handler_(method, params_text);
+        } catch (...) {
+            // Host handler failures must not unwind the reader thread.
+        }
+    }
     if (method == "falcon.onProgress" && progress_handler_) {
         const auto params = parsed.value("params", nlohmann::json::array());
         auto decoded = decode_progress_notification_params(params);
         if (const auto* notification =
                 std::get_if<TaskProgressNotification>(&decoded)) {
-            progress_handler_(*notification);
+            try {
+                progress_handler_(*notification);
+            } catch (...) {
+                // Host handler failures must not unwind the reader thread.
+            }
         }
     }
 }
@@ -543,10 +555,18 @@ std::optional<nlohmann::json> WebSocketRpcClient::call(const std::string& method
         return fail(transport_error("Invalid response frame"));
     }
     if (response.contains("error")) {
+        JsonRpcError rpc_err{-32000, "Unknown error"};
         const auto& e = response["error"];
-        JsonRpcError rpc_err;
-        rpc_err.code = e.value("code", -32000);
-        rpc_err.message = e.value("message", "Unknown error");
+        if (e.is_object()) {
+            if (const auto code = e.find("code");
+                code != e.end() && code->is_number_integer()) {
+                rpc_err.code = code->get<int>();
+            }
+            if (const auto message = e.find("message");
+                message != e.end() && message->is_string()) {
+                rpc_err.message = message->get<std::string>();
+            }
+        }
         return fail(std::move(rpc_err));
     }
     if (!response.contains("result")) {

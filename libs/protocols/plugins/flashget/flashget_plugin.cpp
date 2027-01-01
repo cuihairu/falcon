@@ -14,6 +14,7 @@
 #include <sstream>
 #include <iomanip>
 #include <chrono>
+#include <limits>
 
 #ifndef OPENSSL_IS_BORINGSSL
 #include <openssl/bio.h>
@@ -195,19 +196,14 @@ std::string FlashGetHandler::urlDecode(const std::string& encoded) {
 }
 
 std::string FlashGetHandler::base64_decode(const std::string& encoded) {
-    size_t len = encoded.size();
-    size_t padding = 0;
-
-    if (len > 0 && encoded[len - 1] == '=') {
-        padding++;
-        if (len > 1 && encoded[len - 2] == '=') {
-            padding++;
-        }
+    // Base64 output is never larger than the encoded input, but OpenSSL's
+    // lenient decoder can emit more bytes than (len * 3) / 4 - padding for
+    // inputs whose length is not a multiple of 4. Size the buffer by the
+    // input length so BIO_read cannot write past it.
+    if (encoded.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        throw std::runtime_error("Base64 input too large");
     }
-
-    size_t decoded_len = (len * 3) / 4 - padding;
-    std::string decoded;
-    decoded.resize(decoded_len);
+    std::string decoded(encoded.size(), '\0');
 
     BIO* bio = BIO_new_mem_buf(encoded.c_str(), static_cast<int>(encoded.size()));
     BIO* b64 = BIO_new(BIO_f_base64());
@@ -215,7 +211,7 @@ std::string FlashGetHandler::base64_decode(const std::string& encoded) {
     BIO_set_flags(b64, BIO_FLAGS_BASE64_NO_NL);
     bio = BIO_push(b64, bio);
 
-    int actual_len = BIO_read(bio, &decoded[0], static_cast<int>(encoded.size()));
+    int actual_len = BIO_read(bio, &decoded[0], static_cast<int>(decoded.size()));
 
     BIO_free_all(bio);
 

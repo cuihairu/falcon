@@ -289,10 +289,10 @@ std::optional<TaskState> task_state_from_rpc_json(const nlohmann::json& status) 
     if (!id || !task_status_from_rpc_string(state->get<std::string>())) {
         return std::nullopt;
     }
-    auto parse_counter = [&status](const char* key,
-                                  std::uint64_t* value) -> bool {
-        const auto it = status.find(key);
-        if (it == status.end()) { *value = 0; return true; }
+    auto parse_counter_in = [](const nlohmann::json& source, const char* key,
+                               std::uint64_t* value) -> bool {
+        const auto it = source.find(key);
+        if (it == source.end()) { *value = 0; return true; }
         if (it->is_string()) {
             const auto text = it->get<std::string>();
             if (text.empty() || text.front() == '-') return false;
@@ -313,6 +313,10 @@ std::optional<TaskState> task_state_from_rpc_json(const nlohmann::json& status) 
         }
         return false;
     };
+    auto parse_counter = [&status, &parse_counter_in](const char* key,
+                                                      std::uint64_t* value) -> bool {
+        return parse_counter_in(status, key, value);
+    };
     TaskState result;
     result.task_id = gid->get<std::string>();
     result.state = state->get<std::string>();
@@ -324,7 +328,7 @@ std::optional<TaskState> task_state_from_rpc_json(const nlohmann::json& status) 
     if (const auto peers = status.find("numSeeders"); peers != status.end()) {
         std::uint64_t value = 0;
         nlohmann::json one = {{"value", *peers}};
-        if (!parse_counter("value", &value)) return std::nullopt;
+        if (!parse_counter_in(one, "value", &value)) return std::nullopt;
         result.peer_count = value;
     }
     return result;

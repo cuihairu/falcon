@@ -39,6 +39,7 @@ struct Scheduler::State {
     void worker_loop() {
         for (;;) {
             Entry entry;
+            bool run = false;
             {
                 std::unique_lock lock(mutex);
                 ready.wait(lock, [this] {
@@ -56,13 +57,17 @@ struct Scheduler::State {
 
                 entry = queue.top();
                 queue.pop();
-                if (!entry.cancelled->load()) {
+                // Decide once: a cancellation that lands between claiming the
+                // entry and starting work must not leave active_count
+                // incremented with no matching decrement (slot leak).
+                run = !entry.cancelled->load();
+                if (run) {
                     active.push_back(entry.cancelled);
                     ++active_count;
                 }
             }
 
-            if (!entry.cancelled->load()) {
+            if (run) {
                 try { entry.work(CancellationToken(entry.cancelled)); }
                 catch (...) { /* isolate work item failures */ }
                 std::lock_guard lock(mutex);

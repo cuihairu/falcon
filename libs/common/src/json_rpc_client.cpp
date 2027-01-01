@@ -132,10 +132,18 @@ std::optional<nlohmann::json> JsonRpcClient::call(const std::string& method,
     }
 
     if (parsed.contains("error")) {
+        JsonRpcError rpc_err{-32000, "Unknown error"};
         const auto& e = parsed["error"];
-        JsonRpcError rpc_err;
-        rpc_err.code = e.value("code", -32000);
-        rpc_err.message = e.value("message", "Unknown error");
+        if (e.is_object()) {
+            if (const auto code = e.find("code");
+                code != e.end() && code->is_number_integer()) {
+                rpc_err.code = code->get<int>();
+            }
+            if (const auto message = e.find("message");
+                message != e.end() && message->is_string()) {
+                rpc_err.message = message->get<std::string>();
+            }
+        }
         return fail(std::move(rpc_err));
     }
     if (!parsed.contains("result")) {

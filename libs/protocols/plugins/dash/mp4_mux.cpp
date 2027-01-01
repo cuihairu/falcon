@@ -93,7 +93,7 @@ Bytes make_box(const std::string& type, const Bytes& payload) {
 }
 
 std::uint32_t fullbox_version(const Bytes& box) {
-    return box.size() >= 8 ? box[8] : 0;
+    return box.size() > 8 ? box[8] : 0;
 }
 
 std::uint32_t track_id_from(const Bytes& box, const std::string& type) {

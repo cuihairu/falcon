@@ -142,7 +142,7 @@ public:
     }
 
     /// Get start time
-    [[nodiscard]] TimePoint start_time() const noexcept { return start_time_; }
+    [[nodiscard]] TimePoint start_time() const noexcept;
 
     /// Get elapsed time
     [[nodiscard]] Duration elapsed() const noexcept;

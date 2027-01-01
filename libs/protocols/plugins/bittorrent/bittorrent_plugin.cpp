@@ -1074,10 +1074,11 @@ BitTorrentHandler::BValue BitTorrentHandler::parseBencode(const std::string& dat
         }
         ++pos;  // 跳过 'e'
         return value;
-    } else if (std::isdigit(c)) {
+    } else if (std::isdigit(static_cast<unsigned char>(c))) {
         // 字符串
         std::string lenStr;
-        while (pos < data.length() && std::isdigit(data[pos])) {
+        while (pos < data.length() &&
+               std::isdigit(static_cast<unsigned char>(data[pos]))) {
             lenStr += data[pos++];
         }
         if (pos >= data.length() || data[pos] != ':') {
@@ -1085,8 +1086,22 @@ BitTorrentHandler::BValue BitTorrentHandler::parseBencode(const std::string& dat
         }
         ++pos;
 
-        size_t len = std::stoul(lenStr);
-        if (pos + len > data.length()) {
+        // Parse the length strictly: stoul throws on overflow (a crafted
+        // length prefix must surface as a runtime_error, not out_of_range),
+        // and the bound check must not wrap on huge declared lengths.
+        size_t len = 0;
+        try {
+            std::size_t used = 0;
+            len = static_cast<size_t>(std::stoull(lenStr, &used));
+            if (used != lenStr.size()) {
+                throw std::runtime_error("Invalid string length");
+            }
+        } catch (const std::runtime_error&) {
+            throw;
+        } catch (const std::exception&) {
+            throw std::runtime_error("String length out of range");
+        }
+        if (len > data.length() - pos) {
             throw std::runtime_error("String length exceeds data");
         }
 

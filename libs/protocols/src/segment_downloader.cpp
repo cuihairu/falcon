@@ -709,6 +709,12 @@ bool SegmentDownloader::merge_segments() {
     }
 
     output_file.close();
+    if (!output_file) {
+        // A failed copy (disk full / I/O error) leaves a truncated temp file;
+        // never publish it as the finished output or delete the good segments.
+        std::remove(temp_output.c_str());
+        throw FileIOException("Failed to write merged output file: " + temp_output);
+    }
 
     // Atomically move into place. 这里是 V1 分段路径的发布点：合并产物
     // 已完整落盘，Windows 杀毒/索引对刚写完文件的瞬时句柄占用值得重试

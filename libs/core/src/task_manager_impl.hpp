@@ -1104,15 +1104,34 @@ private:
             path = config_.state_file;
         }
 
+        // A save already in flight must not drop this request: mark the state
+        // dirty so the worker loops and takes a fresh snapshot after its
+        // current pass instead of silently losing the mutation.
+        state_save_dirty_.store(true, std::memory_order_release);
         bool expected = false;
         if (!state_save_scheduled_.compare_exchange_strong(expected, true)) {
             return;
         }
 
-        state_pool_.submit([this, path] {
-            save_state(path);
-            state_save_scheduled_.store(false);
-        });
+        try {
+            state_pool_.submit([this, path] {
+                for (;;) {
+                    state_save_dirty_.store(false, std::memory_order_release);
+                    save_state(path);
+                    if (state_save_dirty_.load(std::memory_order_acquire)) continue;
+                    state_save_scheduled_.store(false, std::memory_order_release);
+                    // Close the race: a mutation may have set dirty after the
+                    // load above but before the schedule flag was cleared.
+                    if (!state_save_dirty_.load(std::memory_order_acquire)) break;
+                    if (state_save_scheduled_.exchange(true, std::memory_order_acq_rel)) {
+                        break;  // another caller re-claimed the schedule slot
+                    }
+                }
+            });
+        } catch (...) {
+            // The pool only rejects work after stop(); auto-save is best effort.
+            state_save_scheduled_.store(false, std::memory_order_release);
+        }
     }
 
     bool enqueue_task(TaskId id, TaskPriority priority) {
@@ -1189,6 +1208,9 @@ private:
 
     // Async state saving (must be destroyed before other members)
     std::atomic<bool> state_save_scheduled_{false};
+    /// Set by every save request; the worker re-saves while it stays set so a
+    /// mutation that lands during an in-flight save is never dropped.
+    std::atomic<bool> state_save_dirty_{false};
     internal::ThreadPool state_pool_;
 };
 

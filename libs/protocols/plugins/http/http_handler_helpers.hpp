@@ -220,13 +220,22 @@ static size_t header_callback(char* buffer, size_t size, size_t nitems,
     auto* data = static_cast<HeaderData*>(userdata);
     std::string header(buffer, total);
 
-    // Parse Content-Length
+    // Parse Content-Length. This runs inside a libcurl C callback, so a
+    // malformed or overflowing value must never throw across C frames.
     if (header.find("Content-Length:") == 0 ||
         header.find("content-length:") == 0) {
         auto pos = header.find(':');
         if (pos != std::string::npos) {
-            data->content_length =
-                std::stoull(header.substr(pos + 1));
+            try {
+                const auto text = header.substr(pos + 1);
+                std::size_t used = 0;
+                const auto parsed = std::stoull(text, &used);
+                if (used > 0 && (used == text.size() || text[used] == '\r')) {
+                    data->content_length = parsed;
+                }
+            } catch (const std::exception&) {
+                // Malformed Content-Length: treat as absent.
+            }
         }
     }
 
