@@ -218,6 +218,11 @@ public:
         return event_queue_.size();
     }
 
+    uint64_t get_pending_callback_count() const {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        return pending_callbacks_;
+    }
+
     uint64_t get_processed_count() const {
         return processed_count_;
     }
@@ -478,6 +483,10 @@ bool EventDispatcher::is_running() const {
 
 size_t EventDispatcher::get_queue_size() const {
     return impl_->get_queue_size();
+}
+
+uint64_t EventDispatcher::get_pending_callback_count() const {
+    return impl_->get_pending_callback_count();
 }
 
 uint64_t EventDispatcher::get_processed_count() const {

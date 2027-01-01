@@ -313,7 +313,17 @@ TEST(EventCallbackExecutorTest, SlowUiDoesNotBlockStateCommitEnqueue) {
                                        falcon::TaskStatus::Completed);
     EXPECT_EQ(dispatcher.get_dropped_count(), 0u);
     EXPECT_EQ(listener.count(), 0u);
-    EXPECT_GT(dispatcher.get_queue_size(), 0u);
+    // Under gcov instrumentation the worker may already have handed the queued
+    // events to the blocked host executor before this check. Accept either a
+    // queued event or an in-flight callback, while waiting briefly for the
+    // worker to leave the queue-pop / process_event handoff window.
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (dispatcher.get_queue_size() == 0 &&
+           dispatcher.get_pending_callback_count() == 0 &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    EXPECT_GT(dispatcher.get_queue_size() + dispatcher.get_pending_callback_count(), 0u);
 
     {
         std::lock_guard<std::mutex> lock(gate_mu);

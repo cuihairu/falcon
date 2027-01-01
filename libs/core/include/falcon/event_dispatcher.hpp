@@ -313,6 +313,9 @@ public:
      */
     uint64_t get_dropped_count() const;
 
+    /// Number of callbacks posted to the host callback executor but not yet finished.
+    uint64_t get_pending_callback_count() const;
+
 private:
     class Impl;
     std::unique_ptr<Impl> impl_;
