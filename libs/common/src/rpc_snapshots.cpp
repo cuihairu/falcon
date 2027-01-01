@@ -87,6 +87,26 @@ TaskSnapshot snapshot_from_core_task(const falcon::TaskSnapshot& task) {
     snap.num_dht = peers.dht;
     snap.num_tracker = peers.tracker;
     snap.num_pex = peers.pex;
+    snap.connection_rows = peers.connection_rows;
+    // Single-source HTTP tasks have no peer table; publish the real source URL
+    // so the connection detail view never has to fall back to demo rows.
+    if (snap.connection_rows.empty() &&
+        (task.status == falcon::TaskStatus::Downloading ||
+         task.status == falcon::TaskStatus::Preparing) &&
+        (task.url.rfind("http://", 0) == 0 ||
+         task.url.rfind("https://", 0) == 0)) {
+        falcon::ConnectionRow row;
+        row.endpoint = task.url;
+        row.client = "HTTP";
+        row.source = "mirror";
+        row.status = "active";
+        row.downloaded = task.downloaded_bytes;
+        row.progress = task.total_bytes > 0
+                           ? static_cast<double>(task.downloaded_bytes) /
+                                 static_cast<double>(task.total_bytes)
+                           : 0.0;
+        snap.connection_rows.push_back(std::move(row));
+    }
 
     if (task.verification) {
         TaskSnapshot::VerificationSnapshot verification;
@@ -226,6 +246,9 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
     snap.num_dht = parse_optional_u64(status, "dhtNodes");
     snap.num_tracker = parse_optional_u64(status, "trackerNodes");
     snap.num_pex = parse_optional_u64(status, "pexNodes");
+    if (const auto it = status.find("connectionRows"); it != status.end()) {
+        snap.connection_rows = connection_rows_from_json(*it);
+    }
 
     // 文件校验组：接受 in_progress 以及终态；旧版 daemon/无校验源不发布
     // 状态字段时保持 unset。
@@ -330,6 +353,54 @@ std::optional<GlobalStats> stats_from_global_stat_json(const nlohmann::json& sta
     out.active_tasks = static_cast<std::size_t>(active);
     out.waiting_tasks = static_cast<std::size_t>(waiting);
     out.stopped_tasks = static_cast<std::size_t>(stopped);
+    return out;
+}
+
+nlohmann::json connection_rows_to_json(
+    const std::vector<falcon::ConnectionRow>& rows) {
+    nlohmann::json out = nlohmann::json::array();
+    for (const auto& row : rows) {
+        out.push_back(nlohmann::json{
+            {"endpoint", row.endpoint},
+            {"client", row.client},
+            {"source", row.source},
+            {"status", row.status},
+            {"downSpeed", std::to_string(row.down_speed)},
+            {"upSpeed", std::to_string(row.up_speed)},
+            {"downloaded", std::to_string(row.downloaded)},
+            {"uploaded", std::to_string(row.uploaded)},
+            {"progress", row.progress},
+        });
+    }
+    return out;
+}
+
+std::vector<falcon::ConnectionRow> connection_rows_from_json(
+    const nlohmann::json& value) {
+    std::vector<falcon::ConnectionRow> out;
+    if (!value.is_array()) return out;
+    for (const auto& item : value) {
+        if (!item.is_object()) continue;
+        falcon::ConnectionRow row;
+        auto text = [&item](const char* key) {
+            const auto it = item.find(key);
+            return (it != item.end() && it->is_string())
+                       ? it->get<std::string>() : std::string();
+        };
+        row.endpoint = text("endpoint");
+        row.client = text("client");
+        row.source = text("source");
+        row.status = text("status");
+        row.down_speed = parse_u64(item, "downSpeed");
+        row.up_speed = parse_u64(item, "upSpeed");
+        row.downloaded = parse_u64(item, "downloaded");
+        row.uploaded = parse_u64(item, "uploaded");
+        const auto progress = item.find("progress");
+        if (progress != item.end() && progress->is_number()) {
+            row.progress = progress->get<double>();
+        }
+        if (!row.endpoint.empty()) out.push_back(std::move(row));
+    }
     return out;
 }
 

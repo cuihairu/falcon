@@ -2,12 +2,14 @@
 #include "flow_dialogs.hpp"
 
 #include "file_preview.hpp"
+#include "dialogs/connection_detail_dialog.hpp"
 #include "services/account_client.hpp"
 #include "services/download_dialog_policy.hpp"
 #include "services/extraction_service.hpp"
 #include "services/local_store.hpp"
 #include "services/nearby_browser.hpp"
 #include "widgets/proto_widgets.hpp"
+#include "widgets/ui_components.hpp"
 #include "utils/format_utils.hpp"
 #include "utils/icon_utils.hpp"
 #include "utils/qr_code.hpp"
@@ -245,8 +247,23 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     add_cell(0, 1, tr("已下载"), downloaded_text);
     add_cell(1, 0, tr("保存路径"), QString::fromStdString(snapshot.output_path));
     add_cell(1, 1, tr("下载链接"), QString::fromStdString(snapshot.url));
-    // ui-next 文件详情「连接来源」块：种子/连接/DHT/Tracker/PEX 分项计数
-    add_cell(2, 0, tr("连接来源"), peers_cell_text(snapshot));
+    // Connection sources block with clickable mirror / peer / DHT chips.
+    auto* source_cell = new QWidget(this);
+    auto* source_layout = new QVBoxLayout(source_cell);
+    source_layout->setContentsMargins(0, 0, 0, 0);
+    source_layout->setSpacing(4);
+    source_layout->addWidget(ui::label(tr("连接来源"), source_cell, "summaryCaption"));
+    const bool active = snapshot.status == falcon::TaskStatus::Downloading ||
+                        snapshot.status == falcon::TaskStatus::Preparing;
+    const ConnectionDetail detail = connection_detail_from_snapshot(snapshot, active);
+    const QString task_name = QString::fromStdString(snapshot.output_path);
+    source_layout->addWidget(make_connection_chips(
+        detail, source_cell,
+        [this, task_name, detail](ConnectionDetailDialog::Kind kind) {
+            open_connection_detail(kind, task_name, detail, this);
+        }));
+    source_layout->addWidget(ui::label(peers_cell_text(snapshot), source_cell, "bodyText"));
+    grid->addWidget(source_cell, 2, 0);
     add_cell(2, 1, tr("校验"), verification_cell_text(snapshot));
     layout->addLayout(grid);
 

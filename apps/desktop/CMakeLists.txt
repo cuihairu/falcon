@@ -120,6 +120,7 @@ set(SOURCES
     src/dialogs/search_engine_dialog.cpp
     src/dialogs/flow_dialogs.cpp
     src/dialogs/task_detail_dialog.cpp
+    src/dialogs/connection_detail_dialog.cpp
     src/dialogs/link_favorites_dialog.cpp
     src/dialogs/file_preview.cpp
     src/dialogs/plugin_permission_dialog.cpp
@@ -303,6 +304,7 @@ set(HEADERS
     src/dialogs/search_engine_dialog.hpp
     src/dialogs/flow_dialogs.hpp
     src/dialogs/link_favorites_dialog.hpp
+    src/dialogs/connection_detail_dialog.hpp
     src/dialogs/file_preview.hpp
     src/utils/deep_link.hpp
     src/utils/tray_exit_dialog.hpp

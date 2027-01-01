@@ -315,6 +315,29 @@ QWidget* flow_steps_titled(const QStringList& titles, const QStringList& bodies,
     return bar;
 }
 
+QString wrap_long_value(const QString& text, int max_chars)
+{
+    if (max_chars < 16 || text.size() <= max_chars) return text;
+    QString out;
+    out.reserve(text.size() + text.size() / max_chars);
+    int line_len = 0;
+    for (int i = 0; i < text.size(); ++i) {
+        const QChar ch = text.at(i);
+        out.append(ch);
+        ++line_len;
+        const bool delimiter = ch == QLatin1Char('/') || ch == QLatin1Char('\\')
+                            || ch == QLatin1Char('?') || ch == QLatin1Char('&')
+                            || ch == QLatin1Char('=') || ch == QLatin1Char(':');
+        if ((delimiter && line_len >= max_chars / 2) || line_len >= max_chars) {
+            if (i + 1 < text.size() && text.at(i + 1) != QLatin1Char('\n')) {
+                out.append(QLatin1Char('\n'));
+            }
+            line_len = 0;
+        }
+    }
+    return out;
+}
+
 QWidget* info_cell(const QString& label, const QString& value, QWidget* parent)
 {
     auto* cell = new QWidget(parent);
@@ -326,7 +349,7 @@ QWidget* info_cell(const QString& label, const QString& value, QWidget* parent)
     label_widget->setObjectName("summaryCaption");
     layout->addWidget(label_widget);
 
-    auto* value_widget = new QLabel(value, cell);
+    auto* value_widget = new QLabel(wrap_long_value(value), cell);
     // 值行 = {{text}} 正文色（原型 .detail-grid b 默认继承 --text，
     // 12.5px/600）；此前误挂 #sectionLabel（组标题灰），与原型不符
     value_widget->setObjectName("infoValue");

@@ -8,6 +8,7 @@
 #include "download_page.hpp"
 #include "widgets/ui_components.hpp"
 #include "dialogs/link_favorites_dialog.hpp"
+#include "dialogs/connection_detail_dialog.hpp"
 #include "services/extraction_service.hpp"
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
@@ -484,7 +485,7 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
     auto* card = new QWidget(grid_widget_);
     card->setObjectName("taskCard");
     card->setProperty("taskId", QVariant::fromValue<qulonglong>(id));
-    card->setFixedHeight(138);
+    card->setMinimumHeight(138);
     card->setFocusPolicy(Qt::StrongFocus);
     card->installEventFilter(this);
     elevation::apply(card, elevation::Level::Card);
@@ -526,12 +527,24 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
     auto* speed = new QLabel(card);
     speed->setObjectName("cardSpeed");
     info->addWidget(speed);
-    // ui-next 卡片 meta：连接来源（N 连接 · Tracker/Peer/DHT/PEX），下载中才有值
-    auto* conn = new QLabel(card);
-    conn->setObjectName("cardConn");
-    conn->setTextFormat(Qt::PlainText);
-    info->addWidget(conn);
     layout->addLayout(info);
+    // ui-next card meta row: connection summary + clickable mirror / peer / DHT chips.
+    auto* conn = new QWidget(card);
+    conn->setObjectName("cardConn");
+    auto* conn_layout = new QHBoxLayout(conn);
+    conn_layout->setContentsMargins(0, 0, 0, 0);
+    conn_layout->setSpacing(6);
+    auto* conn_summary = new QLabel(conn);
+    conn_summary->setObjectName("cardConnSummary");
+    conn_summary->setTextFormat(Qt::PlainText);
+    conn_layout->addWidget(conn_summary, 1);
+    auto* conn_chips = new QWidget(conn);
+    conn_chips->setObjectName("cardConnChips");
+    auto* chips_row = new QHBoxLayout(conn_chips);
+    chips_row->setContentsMargins(0, 0, 0, 0);
+    chips_row->setSpacing(4);
+    conn_layout->addWidget(conn_chips);
+    layout->addWidget(conn);
     auto* progress = new ui::ProgressBar(card);
     progress->setObjectName("cardProgressBar");
     layout->addWidget(progress);
@@ -573,11 +586,28 @@ void DownloadPage::update_task_card(QWidget* card, const TaskRecord& record)
     auto* speed = card->findChild<QLabel*>("cardSpeed");
     speed->setText(active ? format_speed(snap.speed) : speed_display_text(snap));
     speed->setToolTip(speed_display_text(snap));
-    if (auto* conn = card->findChild<QLabel*>("cardConn")) {
+    if (auto* conn = card->findChild<QWidget*>("cardConn")) {
         const QString conn_text = active ? conn_info_text(snap) : QString();
-        conn->setText(conn_text);
+        const ConnectionDetail detail = connection_detail_from_snapshot(snap, active);
+        const bool has_chips = active && (detail.mirror_count + detail.peer_count +
+                                          detail.dht_count) > 0;
+        auto* summary = conn->findChild<QLabel*>("cardConnSummary");
+        if (summary) summary->setText(conn_text);
         conn->setToolTip(conn_text);
-        conn->setVisible(!conn_text.isEmpty());
+        auto* chips_host = conn->findChild<QWidget*>("cardConnChips");
+        if (chips_host) {
+            ui::clear_layout(chips_host->layout());
+            if (has_chips) {
+                const QString task_name = QString::fromStdString(snap.output_path);
+                auto* chips = make_connection_chips(
+                    detail, chips_host,
+                    [parent = card, task_name, detail](ConnectionDetailDialog::Kind kind) {
+                        open_connection_detail(kind, task_name, detail, parent);
+                    });
+                chips_host->layout()->addWidget(chips);
+            }
+        }
+        conn->setVisible(!conn_text.isEmpty() || has_chips);
     }
 
     auto* status = card->findChild<QLabel*>("cardStatusBadge");

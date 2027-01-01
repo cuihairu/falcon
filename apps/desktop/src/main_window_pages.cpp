@@ -762,6 +762,8 @@ void MainWindow::create_pages()
             my_library_page_, &proto::MyLibraryPage::show_media_settings);
     connect(my_library_page_, &proto::MyLibraryPage::play_requested,
             this, &MainWindow::play_media_file);
+    connect(my_library_page_, &proto::MyLibraryPage::source_connect_requested,
+            this, [this](const QString& route) { open_workspace_page(route); });
     connect(top_bar_, &TopBar::libraryClicked, this, [this] {
         open_workspace_page(QStringLiteral("my-library"));
     });

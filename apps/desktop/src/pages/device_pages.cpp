@@ -142,42 +142,21 @@ void CrossDevicePage::build_content()
     const SyncSettings sync = LocalStore::instance().sync_settings();
     auto* content = content_layout();
 
-    auto* sync_card = section_card(tr("同步内容"), this);
+    auto* sync_card = section_card(QString{}, this);
     auto* sync_layout = qobject_cast<QVBoxLayout*>(sync_card->layout());
-    // Prototype order: friend messages / download history / cross-device
-    // clipboard first; the remaining options collapse under "其他同步选项".
-    sync_layout->addWidget(sync_row(tr("好友消息"), tr("端到端同步，不经过服务器"),
-                                    sync.friend_messages, QStringLiteral("friend_messages"), sync_card));
+    auto* sync_head = new QHBoxLayout;
+    sync_head->addWidget(ui::label(tr("同步内容"), sync_card, "sectionTitle"));
+    sync_head->addStretch(1);
+    sync_head->addWidget(ui::label(tr("仅同步任务记录与轻量索引，不同步文件本体"),
+                                   sync_card, "summaryCaption"));
+    sync_layout->addLayout(sync_head);
+    // Prototype scope: only task records, lightweight indices and clipboard.
     sync_layout->addWidget(sync_row(tr("下载记录"), tr("下载中/已完成列表在多设备保持一致"),
                                     sync.download_history, QStringLiteral("download_history"), sync_card));
     sync_layout->addWidget(sync_row(tr("跨设备剪贴板"), tr("在一台设备复制，另一台直接粘贴"),
                                     sync.clipboard, QStringLiteral("clipboard"), sync_card));
-    auto* other_toggle = new QPushButton(tr("其他同步选项 ▸"), sync_card);
-    other_toggle->setObjectName("syncOtherOptionsToggle");
-    other_toggle->setCheckable(true);
-    other_toggle->setFlat(true);
-    other_toggle->setCursor(Qt::PointingHandCursor);
-    auto* other_body = new QWidget(sync_card);
-    other_body->setObjectName("syncOtherOptionsBody");
-    auto* other_layout = new QVBoxLayout(other_body);
-    other_layout->setContentsMargins(0, 0, 0, 0);
-    other_layout->setSpacing(12);
-    other_layout->addWidget(sync_row(tr("个人词库"), tr("输入习惯与自定义词条跨设备共享"),
-                                     sync.dictionary, QStringLiteral("dictionary"), other_body));
-    other_layout->addWidget(sync_row(tr("常用语"), tr("常用短语与快捷回复同步"),
-                                     sync.phrases, QStringLiteral("phrases"), other_body));
-    // Qt-only Airdrop switch sits at the bottom of the collapsed area.
-    other_layout->addWidget(sync_row(tr("隔空传送"), tr("在设备间快速传文件与链接"),
-                                     sync.airdrop, QStringLiteral("airdrop"), other_body));
-    other_body->setVisible(false);
-    connect(other_toggle, &QPushButton::toggled, this,
-            [other_toggle, other_body](bool on) {
-                other_body->setVisible(on);
-                other_toggle->setText(on ? tr("其他同步选项 ▾") : tr("其他同步选项 ▸"));
-            });
-    sync_layout->addWidget(other_toggle);
-    sync_layout->addWidget(other_body);
-    // 统一连接同步开关（用 property 区分，避免五个重复槽）
+    sync_layout->addWidget(sync_row(tr("任务接力"), tr("下载任务执行权与断点在多设备间接力"),
+                                    sync.task_handoff, QStringLiteral("task_handoff"), sync_card));
     for (QCheckBox* box : sync_card->findChildren<QCheckBox*>()) {
         connect(box, &QCheckBox::toggled, this, &CrossDevicePage::on_sync_toggled);
     }

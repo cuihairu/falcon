@@ -40,6 +40,73 @@ public:
 private:
     BitTorrentHandler& handler_;
 };
+
+namespace {
+
+constexpr std::size_t kMaxConnectionRows = 64;
+
+std::uint64_t non_negative(std::int64_t value)
+{
+    return value > 0 ? static_cast<std::uint64_t>(value) : 0;
+}
+
+std::string peer_source_label(const libtorrent::peer_info& pi)
+{
+    const auto src = pi.source;
+    if (src & libtorrent::peer_info::tracker) return "tracker";
+    if (src & libtorrent::peer_info::dht) return "dht";
+    if (src & libtorrent::peer_info::pex) return "pex";
+    if (src & libtorrent::peer_info::lsd) return "lsd";
+    if (src & libtorrent::peer_info::incoming) return "incoming";
+    if (src & libtorrent::peer_info::resume_data) return "resume";
+    return "direct";
+}
+
+std::string peer_status_label(const libtorrent::peer_info& pi)
+{
+    if (pi.flags & libtorrent::peer_info::seed) return "seed";
+    if ((pi.flags & libtorrent::peer_info::connecting) ||
+        (pi.flags & libtorrent::peer_info::handshake)) return "connecting";
+    if (pi.flags & libtorrent::peer_info::upload_only) return "uploading";
+    if (pi.flags & libtorrent::peer_info::interesting) return "downloading";
+    return "active";
+}
+
+// Build protocol-neutral connection rows from libtorrent's live peer snapshot
+// and tracker list. Capped to keep status polling payload bounded.
+std::vector<ConnectionRow> connection_rows_from_handle(
+    const libtorrent::torrent_handle& handle,
+    const std::vector<libtorrent::peer_info>& peer_rows)
+{
+    std::vector<ConnectionRow> rows;
+    rows.reserve(std::min(peer_rows.size(), kMaxConnectionRows));
+    for (const auto& pi : peer_rows) {
+        if (rows.size() >= kMaxConnectionRows) break;
+        ConnectionRow row;
+        row.endpoint = pi.ip.address().to_string() + ":" + std::to_string(pi.ip.port());
+        row.client = pi.client;
+        row.source = peer_source_label(pi);
+        row.status = peer_status_label(pi);
+        row.down_speed = non_negative(pi.down_speed);
+        row.up_speed = non_negative(pi.up_speed);
+        row.downloaded = non_negative(pi.total_download);
+        row.uploaded = non_negative(pi.total_upload);
+        row.progress = pi.progress;
+        rows.push_back(std::move(row));
+    }
+    for (const auto& tracker : handle.trackers()) {
+        if (rows.size() >= kMaxConnectionRows) break;
+        ConnectionRow row;
+        row.endpoint = tracker.url;
+        row.client = "Tracker";
+        row.source = "tracker";
+        row.status = "active";
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+} // namespace
 #endif
 
 // ============================================================================
@@ -446,6 +513,7 @@ void BitTorrentHandler::run_libtorrent_session(
         peers.dht = dht;
         peers.tracker = tracker;
         peers.pex = pex;
+        peers.connection_rows = connection_rows_from_handle(handle, peer_rows);
 
         if (callbacks.piece_progress) {
             callbacks.piece_progress(
@@ -662,6 +730,7 @@ void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listene
             peers.dht = dht_count;
             peers.tracker = tracker_count;
             peers.pex = pex_count;
+            peers.connection_rows = connection_rows_from_handle(handle, peers_info);
             task->update_peer_counts(peers);
 
             if (finished) {

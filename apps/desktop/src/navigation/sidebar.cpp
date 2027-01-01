@@ -102,18 +102,18 @@ void SideBar::setup_ui()
     add_item(uploads, "uploading", tr("上传任务"), Id::Upload, &SideBar::sharingTabClicked);
     add_item(uploads, "upload-history", tr("上传历史"), Id::History);
 
-    shares_group_ = add_section("shares", tr("我的分享"), false);
+    shares_group_ = add_section("shares", tr("我的分享"), true);
     add_item(shares_group_, "share-management", tr("分享管理"), Id::Link);
     add_item(shares_group_, "airdrop", tr("隔空传送"), Id::QrCode, &SideBar::airdropClicked);
     add_item(shares_group_, "share-groups", tr("分享组"), Id::Users, &SideBar::shareGroupsClicked);
     add_item(shares_group_, "share-records", tr("分享记录"), Id::History, &SideBar::shareRecordsClicked);
 
-    auto* space = add_section("space", tr("发现与空间"), false);
+    auto* space = add_section("space", tr("发现与空间"), true);
     add_item(space, "discovery", tr("资源搜索"), Id::Search, &SideBar::discoveryClicked);
     add_item(space, "sniff", tr("资源嗅探"), Id::Compass);
     add_item(space, "cloud", tr("云盘空间"), Id::Cloud, &SideBar::cloudClicked);
 
-    device_group_ = add_section("devices", tr("设备与节点"), false);
+    device_group_ = add_section("devices", tr("设备与节点"), true);
     device_group_->setObjectName("sideBarDeviceGroup");
     add_item(device_group_, "nearby", tr("附近设备"), Id::Nearby);
     add_item(device_group_, "lan-resources", tr("局域网资源"), Id::Server);

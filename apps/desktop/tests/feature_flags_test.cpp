@@ -1075,7 +1075,13 @@ TEST(SidebarHierarchy, ResourcesGroupAndPinnedToolsMatchPrototype)
     EXPECT_GT(recycle->mapTo(&sidebar, QPoint()).y(),
               all_assets->mapTo(&sidebar, QPoint()).y());
 
-    sidebar.select_page(QStringLiteral("cross-device"));
+    // All primary prototype groups are expanded by default.
+    for (const auto& group : {"我的下载", "我的资源", "我的上传", "我的分享",
+                              "发现与空间", "设备与节点"}) {
+        auto* header = nav_button(sidebar, QString::fromUtf8(group));
+        ASSERT_NE(header, nullptr) << group;
+        EXPECT_TRUE(header->isChecked()) << group;
+    }
     EXPECT_NE(nav_button(sidebar, QStringLiteral("配对与同步")), nullptr);
     EXPECT_NE(nav_button(sidebar, QStringLiteral("存储节点")), nullptr);
     EXPECT_EQ(nav_button(sidebar, QStringLiteral("跨设备")), nullptr);

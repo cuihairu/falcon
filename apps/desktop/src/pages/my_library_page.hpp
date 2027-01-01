@@ -19,6 +19,7 @@
 #include <rpc/rpc_snapshots.hpp>
 
 #include <QButtonGroup>
+#include <QHash>
 
 #include <vector>
 
@@ -56,6 +57,9 @@ public:
     void show_media_settings();
     /// Switch to the embedded cinema poster wall (route "cinema").
     void show_cinema();
+    /// Toggle a resource source ("local", "cinema", "cloud", "devices").
+    void set_source_enabled(const QString& source, bool enabled);
+    bool source_enabled(const QString& source) const;
     QStringList mpv_arguments(const QString& path);
 
     /// 全量任务快照（GUI 线程；内部筛 Completed 并重建列表）
@@ -64,6 +68,8 @@ public:
 signals:
     /// 点击「播放」：由 MainWindow 按设置页「播放」组解析播放器并拉起
     void play_requested(const QString& path);
+    /// "接入" button in the resource source card requests navigation to a route.
+    void source_connect_requested(const QString& route);
 
 private:
     void changeEvent(QEvent* event) override;
@@ -90,6 +96,7 @@ private:
     QLabel* empty_title_ = nullptr;
     QLabel* empty_body_ = nullptr;
     QVBoxLayout* list_ = nullptr;
+    QHash<QString, QCheckBox*> source_toggles_;
     int category_ = 0;
 };
 

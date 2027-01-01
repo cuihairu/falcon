@@ -1328,7 +1328,24 @@ QPushButton#navTab:focus {
 }
 
 /* Static container card for the search area (prototype .section-card): no :hover highlight, same as the light theme. */
-#searchFilterCard {
+/* Prototype .conn-chip inline mirror / peer / DHT detail chips */
+QWidget#connectionChips QPushButton {
+    border: 1px solid {{divider}};
+    border-radius: 6px;
+    background-color: {{surface}};
+    color: {{accent}};
+    padding: 1px 6px;
+    font-size: 11px;
+}
+QWidget#connectionChips QPushButton:hover:enabled {
+    background-color: {{accent_soft}};
+}
+QWidget#connectionChips QPushButton:disabled {
+    color: {{text_disabled}};
+}
+
+#searchFilterCard,
+#librarySourceCard {
     background-color: {{surface}};
     border: 1px solid {{card}};
     border-radius: {{radius_card}}px;

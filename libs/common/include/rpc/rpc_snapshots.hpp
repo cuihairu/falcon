@@ -55,6 +55,9 @@ struct TaskSnapshot {
     std::optional<std::uint64_t> num_dht;
     std::optional<std::uint64_t> num_tracker;
     std::optional<std::uint64_t> num_pex;
+    /// Real per-endpoint connection rows (libtorrent peers / trackers /
+    /// HTTP mirror sources). Empty when the protocol does not publish detail.
+    std::vector<falcon::ConnectionRow> connection_rows;
 
     /// 整文件校验状态及可用摘要；旧 daemon/无校验源协议不发布时为 unset
     struct VerificationSnapshot {
@@ -98,6 +101,13 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
 
 /// Core immutable task view → desktop/RPC client view.
 TaskSnapshot snapshot_from_core_task(const falcon::TaskSnapshot& task);
+
+/// Encode/decode real per-endpoint connection rows on the Falcon status JSON.
+/// Old daemons omit "connectionRows", which decodes to an empty vector.
+nlohmann::json connection_rows_to_json(
+    const std::vector<falcon::ConnectionRow>& rows);
+std::vector<falcon::ConnectionRow> connection_rows_from_json(
+    const nlohmann::json& value);
 
 /// Decode falcon.task.get into the protocol-independent state contract.
 std::optional<TaskState> task_state_from_rpc_json(const nlohmann::json& status);

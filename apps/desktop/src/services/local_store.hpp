@@ -44,6 +44,7 @@ struct SyncSettings {
     bool dictionary = false;
     bool phrases = false;
     bool download_history = true;
+    bool task_handoff = true;
     bool airdrop = true;
     /// 好友消息（ui-next：端到端同步、不经过服务器，默认关）
     bool friend_messages = false;

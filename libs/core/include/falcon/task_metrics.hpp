@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace falcon {
 
@@ -30,6 +31,20 @@ struct SeedInfo {
     std::string stop_reason;
 };
 
+/// One observed connection endpoint for the task detail connection views.
+/// Protocol-neutral so both libtorrent peers and HTTP mirrors can populate it.
+struct ConnectionRow {
+    std::string endpoint;   // "ip:port", tracker URL, or mirror URL
+    std::string client;     // Peer client string or protocol label
+    std::string source;     // "tracker", "dht", "pex", "lsd", "incoming", "mirror"
+    std::string status;     // "downloading", "uploading", "seed", "connecting", "active"
+    std::uint64_t down_speed = 0;
+    std::uint64_t up_speed = 0;
+    std::uint64_t downloaded = 0;
+    std::uint64_t uploaded = 0;
+    double progress = 0.0;  // 0..1
+};
+
 /// Optional peer counters. An unset value means that the protocol cannot
 /// report that counter; zero is a measured value.
 struct PeerCounts {
@@ -38,6 +53,7 @@ struct PeerCounts {
     std::optional<std::uint64_t> dht;
     std::optional<std::uint64_t> tracker;
     std::optional<std::uint64_t> pex;
+    std::vector<ConnectionRow> connection_rows;
 };
 
 }  // namespace falcon

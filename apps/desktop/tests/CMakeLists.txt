@@ -561,6 +561,7 @@ add_executable(falcon_desktop_page_tests
     ../src/dialogs/add_download_dialog.cpp
     ../src/dialogs/link_favorites_dialog.cpp
     ../src/dialogs/device_picker_dialog.cpp
+    ../src/dialogs/connection_detail_dialog.cpp
     ../src/dialogs/file_preview.cpp
     ../src/widgets/task_table_widget.cpp
     ../src/widgets/tray_status.cpp
@@ -896,6 +897,7 @@ add_executable(falcon_desktop_completed_file_tests
     batch_download_dialog_test.cpp
     media_index_test.cpp
     media_lookup_test.cpp
+    resource_source_and_connection_test.cpp
 )
 
 target_link_libraries(falcon_desktop_completed_file_tests

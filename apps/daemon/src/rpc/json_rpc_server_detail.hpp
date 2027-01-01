@@ -9,6 +9,7 @@
 
 #include <falcon/download_options.hpp>
 #include <falcon/download_task.hpp>
+#include <rpc/rpc_snapshots.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -234,6 +235,9 @@ inline json task_to_status_json(const falcon::TaskSnapshot& task) {
     }
     if (peers.pex.has_value()) {
         out["pexNodes"] = std::to_string(*peers.pex);
+    }
+    if (!peers.connection_rows.empty()) {
+        out["connectionRows"] = connection_rows_to_json(peers.connection_rows);
     }
     // Falcon 扩展字段：完成时刻（todo UI-DL-002；未完成时省略）
     if (task.completed_at_epoch > 0) {

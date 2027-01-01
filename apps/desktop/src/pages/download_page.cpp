@@ -15,9 +15,12 @@
 #include "utils/status_style.hpp"
 #include "widgets/task_table_widget.hpp"
 #include "widgets/ui_components.hpp"
+#include "dialogs/connection_detail_dialog.hpp"
 
 #include <QButtonGroup>
 #include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QLabel>
 #include <QSignalBlocker>
 #include <QCheckBox>
 #include <QHeaderView>
@@ -126,6 +129,9 @@ QString conn_info_text(const falcon::daemon::rpc::TaskSnapshot& snap)
     if (!breakdown.isEmpty()) {
         if (!text.isEmpty()) text += QStringLiteral(" · ");
         text += breakdown.join(QStringLiteral(" / "));
+    }
+    if (text.isEmpty() && !snap.connection_rows.empty()) {
+        text = QObject::tr("%1 个连接来源").arg(snap.connection_rows.size());
     }
     return text;
 }
@@ -1310,6 +1316,32 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
             }
             speed_item->setText(speed);
             speed_item->setToolTip(active ? speed_display_text(snap) : speed_display_tooltip(snap));
+            const ConnectionDetail detail = connection_detail_from_snapshot(snap, active);
+            if (detail.mirror_count + detail.peer_count + detail.dht_count > 0) {
+                auto* host = new QWidget(task_table_);
+                host->setObjectName(QStringLiteral("tableConnChips"));
+                auto* layout = new QHBoxLayout(host);
+                layout->setContentsMargins(12, 2, 8, 2);
+                layout->setSpacing(6);
+                auto* speed_label = new QLabel(format_speed(snap.speed), host);
+                speed_label->setTextFormat(Qt::PlainText);
+                layout->addWidget(speed_label);
+                const QString task_name = QString::fromStdString(snap.output_path);
+                layout->addWidget(make_connection_chips(
+                    detail, host,
+                    [this, task_name, detail](ConnectionDetailDialog::Kind kind) {
+                        open_connection_detail(kind, task_name, detail, this);
+                    }), 1);
+                const QString conn = conn_info_text(snap);
+                host->setToolTip(remaining.isEmpty() ? conn
+                                                     : remaining + QStringLiteral(" · ") + conn);
+                // Clear the underlying item text so it cannot bleed through
+                // the transparent cell widget.
+                speed_item->setText(QString());
+                task_table_->setCellWidget(row, kColSpeed, host);
+            } else {
+                task_table_->setCellWidget(row, kColSpeed, nullptr);
+            }
         }
     }
     if (auto* status_item = task_table_->item(row, 4)) {
@@ -1441,13 +1473,15 @@ void DownloadPage::fit_task_table()
         if (!task_table_->isColumnHidden(column) && header->sectionSize(column) != target)
             task_table_->setColumnWidth(column, target);
     };
-    width_for(kColProgress, compact ? 78 : 96);
-    width_for(kColSize, completed ? (compact ? 70 : 90) : compact ? 135 : 155);
-    width_for(kColSpeed, completed ? (compact ? 100 : 117) : compact ? 100 : 108);
-    width_for(kColStatus, compact ? 84 : 100);
+    width_for(kColProgress, compact ? 78 : 86);
+    width_for(kColSize, completed ? (compact ? 70 : 90) : compact ? 130 : 140);
+    const int speed_target = completed ? (compact ? 100 : 117)
+                                       : (width >= 840 ? 246 : 108);
+    width_for(kColSpeed, speed_target);
+    width_for(kColStatus, compact ? 84 : 90);
     width_for(kColSeed, completed ? (compact ? 84 : 115) : compact ? 96 : 115);
-    width_for(kColAction, completed ? (compact ? 140 : 148) : 141);
-    width_for(kColExtra, completed ? (compact ? 84 : 137) : compact ? 96 : 137);
+    width_for(kColAction, completed ? (compact ? 140 : 148) : 118);
+    width_for(kColExtra, completed ? (compact ? 84 : 137) : compact ? 96 : 116);
     width_for(kColNodes, 115);
     width_for(kColSource, completed ? (compact ? 64 : 92) : 92);
     const int other_width = header->length() - header->sectionSize(kColFilename);

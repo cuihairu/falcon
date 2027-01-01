@@ -478,6 +478,46 @@ TEST(RpcSnapshotsTest, EngineStatusJsonOmitsPeerCountsWhenUnpublished) {
     EXPECT_FALSE(out.contains("connections"));
 }
 
+// Real per-endpoint connection rows survive the daemon tellStatus roundtrip.
+TEST(RpcSnapshotsTest, ConnectionRowsRoundtripThroughStatusJson) {
+    falcon::DownloadOptions options;
+    const auto task = std::make_shared<falcon::DownloadTask>(
+        0x2e, "magnet:?xt=urn:btih:rows", options);
+    task->set_status(falcon::TaskStatus::Downloading);
+
+    falcon::PeerCounts peers;
+    peers.seeders = 2;
+    peers.connections = 2;
+    peers.dht = 1;
+    peers.connection_rows = {
+        {"203.0.113.24:51413", "qBittorrent/4.6", "dht", "downloading",
+         2048, 512, 65536, 1024, 0.75},
+        {"udp://tracker.ubuntu.com:6969", "Tracker", "tracker", "active",
+         0, 0, 0, 0, 0.0},
+    };
+    task->update_peer_counts(peers);
+
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(
+        task->snapshot(falcon::NodeId{}));
+    ASSERT_TRUE(out.contains("connectionRows"));
+    const auto snap = falcon::daemon::rpc::snapshot_from_status_json(out);
+    ASSERT_TRUE(snap.has_value());
+    ASSERT_EQ(snap->connection_rows.size(), 2u);
+    EXPECT_EQ(snap->connection_rows[0].endpoint, "203.0.113.24:51413");
+    EXPECT_EQ(snap->connection_rows[0].client, "qBittorrent/4.6");
+    EXPECT_EQ(snap->connection_rows[0].source, "dht");
+    EXPECT_EQ(snap->connection_rows[0].down_speed, 2048u);
+    EXPECT_DOUBLE_EQ(snap->connection_rows[0].progress, 0.75);
+    EXPECT_EQ(snap->connection_rows[1].endpoint, "udp://tracker.ubuntu.com:6969");
+
+    // Old daemons omit the field and decode to an empty vector.
+    json legacy = out;
+    legacy.erase("connectionRows");
+    const auto old_snap = falcon::daemon::rpc::snapshot_from_status_json(legacy);
+    ASSERT_TRUE(old_snap.has_value());
+    EXPECT_TRUE(old_snap->connection_rows.empty());
+}
+
 // 引擎任务已发布校验结果（todo UI-DL-005）→ tellStatus 写出四字段组
 TEST(RpcSnapshotsTest, EngineStatusJsonWritesVerificationWhenPublished) {
     falcon::DownloadOptions options;

@@ -74,6 +74,10 @@ QWidget* flow_steps_titled(const QStringList& titles, const QStringList& bodies,
 /** 只读信息行：字段名 + 值（对应原型 .detail-grid 的单格） */
 QWidget* info_cell(const QString& label, const QString& value, QWidget* parent);
 
+/// Insert soft line breaks into long unbroken strings (URLs, paths) so
+/// word-wrapped labels cannot stretch the host dialog horizontally.
+QString wrap_long_value(const QString& text, int max_chars = 48);
+
 /** 设置行：标题 + 说明 + 右侧控件（对应原型 .setting-row） */
 QWidget* setting_row(const QString& label, const QString& description,
                      QWidget* control, QWidget* parent);

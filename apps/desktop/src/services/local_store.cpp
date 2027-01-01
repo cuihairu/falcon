@@ -175,6 +175,7 @@ SyncSettings LocalStore::sync_settings() const
     s.dictionary = obj.value(QStringLiteral("dictionary")).toBool(defaults.dictionary);
     s.phrases = obj.value(QStringLiteral("phrases")).toBool(defaults.phrases);
     s.download_history = obj.value(QStringLiteral("download_history")).toBool(defaults.download_history);
+    s.task_handoff = obj.value(QStringLiteral("task_handoff")).toBool(defaults.task_handoff);
     s.airdrop = obj.value(QStringLiteral("airdrop")).toBool(defaults.airdrop);
     s.friend_messages = obj.value(QStringLiteral("friend_messages")).toBool(defaults.friend_messages);
     return s;

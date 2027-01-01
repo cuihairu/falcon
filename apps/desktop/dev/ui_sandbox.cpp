@@ -41,6 +41,7 @@
 
 #include "sandbox_shell.hpp"
 #include "sandbox_previews.hpp"
+#include "pages/my_library_page.hpp"
 
 int main(int argc, char** argv)
 {
@@ -374,6 +375,27 @@ int main(int argc, char** argv)
         examples[5].upload_speed = 1258291;
         examples[5].num_connections = 6;
         examples[6].seed_stop_reason = "limit_reached";
+        // Visual sandbox sample rows mirror the real protocol connection shape.
+        examples[0].num_tracker = 1;
+        examples[0].num_seeders = 2;
+        examples[0].num_dht = 1;
+        examples[0].connection_rows = {
+            {"203.0.113.24:51413", "qBittorrent/4.6", "dht", "downloading",
+             3145728, 262144, 134217728, 1048576, 0.62},
+            {"198.51.100.8:6881", "libtorrent/2.0", "pex", "seed",
+             0, 1048576, 0, 41943040, 1.0},
+            {"udp://tracker.ubuntu.com:6969", "Tracker", "tracker", "active",
+             0, 0, 0, 0, 0.0},
+        };
+        examples[1].num_tracker = 1;
+        examples[1].num_seeders = 1;
+        examples[1].num_dht = 1;
+        examples[1].connection_rows = {
+            {"192.0.2.44:6881", "Falcon/0.1.0", "dht", "downloading",
+             1048576, 0, 52428800, 0, 0.31},
+            {"udp://tracker.opentrackr.org:1337", "Tracker", "tracker", "active",
+             0, 0, 0, 0, 0.0},
+        };
         for (int i = 0; i < 2; ++i) {
             auto copy = examples[5];
             copy.id = 10 + i;
@@ -383,6 +405,7 @@ int main(int argc, char** argv)
             copy.num_connections = 0;
             examples.push_back(copy);
         }
+        shell.download->update_tasks(examples);
         uploads->set_tasks(examples);
         history->set_tasks(examples);
         auto* stats = new DownloadStatsPage;
@@ -446,7 +469,9 @@ int main(int argc, char** argv)
             {"completed", shell.download}, {"recycle", shell.trash}, {"uploading", uploads},
             {"upload-history", history}, {"download-stats", stats},
             {"discovery", shell.stack->widget(2)}, {"sniff", shell.stack->widget(5)}, {"cloud", shell.cloud},
-            {"settings", shell.stack->widget(4)}, {"cross-device", new proto::CrossDevicePage},
+            {"settings", shell.stack->widget(4)},
+            {"my-library", new proto::MyLibraryPage(nullptr, config.path())},
+            {"cross-device", new proto::CrossDevicePage},
             {"nas-nodes", new proto::NasNodesPage}, {"nas-web", new proto::NasWebPage},
             {"airdrop", new proto::AirdropPage}, {"account", new proto::AccountPage},
             {"friends", new proto::FriendsPage}, {"share-groups", new proto::ShareGroupsPage},
@@ -464,9 +489,6 @@ int main(int argc, char** argv)
                 const bool signed_in = key == "account" || key == "friends" || key == "messages" || key == "profile";
                 top->set_account_state(true, signed_in);
                 side->set_signed_in(signed_in);
-                for (auto* header : side->findChildren<QPushButton*>("navSection")) {
-                    header->setChecked(header->text() == "我的下载" || header->text() == "我的上传");
-                }
                 if (pair.second == library) {
                     library->open(key == "resource" ? "catalog" : key);
                     if (key == "resource") {

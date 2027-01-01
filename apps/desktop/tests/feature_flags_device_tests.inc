@@ -690,72 +690,55 @@ TEST(NearbyPageState, DiscoveryOffHidesTabsDisablesRefreshAndShowsEnableCard)
     EXPECT_TRUE(reload->isEnabled()) << "开启时刷新钮还原";
 }
 
-// UIP-038: first three sync rows follow prototype order; the rest collapse under other sync options
-TEST(CrossDeviceSyncLayout, FirstThreeLabelsOrderedAndOthersCollapsible)
+// Prototype parity: pairing page only exposes download-scoped sync rows
+TEST(CrossDeviceSyncLayout, OnlyDownloadScopedSyncRowsMatchPrototype)
 {
     falcon::desktop::proto::CrossDevicePage page;
     page.show();
     settle(page);
 
-    auto* toggle = page.findChild<QPushButton*>(QStringLiteral("syncOtherOptionsToggle"));
-    ASSERT_NE(toggle, nullptr) << "应有「其他同步选项」折叠标题";
-    auto* body = page.findChild<QWidget*>(QStringLiteral("syncOtherOptionsBody"));
-    ASSERT_NE(body, nullptr);
-    EXPECT_FALSE(body->isVisible()) << "默认折叠";
-    toggle->click();
-    QApplication::processEvents();
-    EXPECT_TRUE(body->isVisible()) << "点击展开";
-    EXPECT_EQ(toggle->text(), QStringLiteral("其他同步选项 ▾"));
-    toggle->click();
-    QApplication::processEvents();
-    EXPECT_FALSE(body->isVisible()) << "再点收起";
+    EXPECT_EQ(page.findChild<QPushButton*>(QStringLiteral("syncOtherOptionsToggle")), nullptr);
+    EXPECT_EQ(page.findChild<QWidget*>(QStringLiteral("syncOtherOptionsBody")), nullptr);
+    EXPECT_TRUE(any_label_text(&page, QStringLiteral("仅同步任务记录与轻量索引，不同步文件本体")));
 
     QStringList texts;
+    QStringList keys;
     for (auto* label : page.findChildren<QLabel*>()) {
         const QString text = label->text();
-        if (text == QStringLiteral("好友消息") || text == QStringLiteral("下载记录")
-            || text == QStringLiteral("跨设备剪贴板") || text == QStringLiteral("个人词库")
-            || text == QStringLiteral("常用语") || text == QStringLiteral("隔空传送"))
+        if (text == QStringLiteral("下载记录") || text == QStringLiteral("跨设备剪贴板")
+            || text == QStringLiteral("任务接力") || text == QStringLiteral("好友消息")
+            || text == QStringLiteral("个人词库") || text == QStringLiteral("常用语")
+            || text == QStringLiteral("隔空传送")) {
             texts.append(text);
+        }
     }
-    ASSERT_GE(texts.size(), 3) << texts.join(",").toStdString();
-    EXPECT_EQ(texts.value(0), QStringLiteral("好友消息"));
-    EXPECT_EQ(texts.value(1), QStringLiteral("下载记录"));
-    EXPECT_EQ(texts.value(2), QStringLiteral("跨设备剪贴板"));
-}
-
-// UIP-039: friend message sync requires explicit authorization after login
-TEST(CrossDeviceSyncLayout, FriendMessageSyncRequiresSignIn)
-{
-    falcon::desktop::proto::CrossDevicePage page;
-    page.show();
-    settle(page);
-    falcon::desktop::LocalStore::instance().set_sync_enabled(
-        QStringLiteral("friend_messages"), false);
-    page.set_account_state(true, false);
-    int login_emits = 0;
-    QObject::connect(&page, &falcon::desktop::proto::CrossDevicePage::login_requested,
-                     [&login_emits] { ++login_emits; });
-    QCheckBox* toggle = nullptr;
     for (auto* box : page.findChildren<QCheckBox*>()) {
-        if (box->property("falcon_sync_key").toString() == QStringLiteral("friend_messages")) {
-            toggle = box;
+        keys.append(box->property("falcon_sync_key").toString());
+    }
+    EXPECT_EQ(texts, (QStringList{QStringLiteral("下载记录"), QStringLiteral("跨设备剪贴板"),
+                                  QStringLiteral("任务接力")}));
+    EXPECT_EQ(keys, (QStringList{QStringLiteral("download_history"), QStringLiteral("clipboard"),
+                                 QStringLiteral("task_handoff")}));
+    EXPECT_FALSE(keys.contains(QStringLiteral("friend_messages")));
+    EXPECT_FALSE(keys.contains(QStringLiteral("dictionary")));
+    EXPECT_FALSE(keys.contains(QStringLiteral("phrases")));
+    EXPECT_FALSE(keys.contains(QStringLiteral("airdrop")));
+
+    QCheckBox* handoff = nullptr;
+    for (auto* box : page.findChildren<QCheckBox*>()) {
+        if (box->property("falcon_sync_key").toString() == QStringLiteral("task_handoff")) {
+            handoff = box;
             break;
         }
     }
-    ASSERT_NE(toggle, nullptr) << "好友消息开关必须存在";
-    toggle->setChecked(true);
+    ASSERT_NE(handoff, nullptr);
+    EXPECT_TRUE(handoff->isChecked());
+    handoff->setChecked(false);
     QApplication::processEvents();
-    EXPECT_FALSE(toggle->isChecked()) << "未登录应回退勾选";
-    EXPECT_EQ(login_emits, 1) << "应发一次 login_requested";
-
-    page.set_account_state(true, true);
-    toggle->setChecked(true);
+    EXPECT_FALSE(falcon::desktop::LocalStore::instance().sync_settings().task_handoff);
+    handoff->setChecked(true);
     QApplication::processEvents();
-    EXPECT_TRUE(toggle->isChecked()) << "登录后可开启";
-    EXPECT_EQ(login_emits, 1);
-    falcon::desktop::LocalStore::instance().set_sync_enabled(
-        QStringLiteral("friend_messages"), false);
+    EXPECT_TRUE(falcon::desktop::LocalStore::instance().sync_settings().task_handoff);
 }
 
 // UIP-042: nearby-device card header 'view all devices' navigates to the nearby page

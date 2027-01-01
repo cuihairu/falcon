@@ -241,11 +241,13 @@ TEST(MainWindowFeatureFlags, NewTaskShortcutOpensAddDialogAndTrayShowsHint)
 
 TEST(MainWindowFeatureFlags, RelaunchKeepsGroupsHiddenAndQuitSaveIsStable)
 {
+    // Only items controlled by the two feature flags belong here; nearby
+    // devices stay visible even when cross-device features are disabled.
     const QStringList flagged = {
         QStringLiteral("配对与同步"), QStringLiteral("存储节点"),
-        QStringLiteral("附近设备"), QStringLiteral("我的账号"),
-        QStringLiteral("我的好友"), QStringLiteral("隔空传送"),
-        QStringLiteral("分享组"), QStringLiteral("分享记录")};
+        QStringLiteral("我的账号"), QStringLiteral("我的好友"),
+        QStringLiteral("隔空传送"), QStringLiteral("分享组"),
+        QStringLiteral("分享记录")};
     QSettings().remove(QString::fromLatin1(kCrossKey));
     QSettings().remove(QString::fromLatin1(kAccountKey));
 

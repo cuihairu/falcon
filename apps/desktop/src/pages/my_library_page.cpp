@@ -124,6 +124,64 @@ MyLibraryPage::MyLibraryPage(QWidget* parent, const QString& storage)
     header->addWidget(query_);
     root->addLayout(header);
 
+    // Resource source switches mirror the prototype "资源来源" card. Local
+    // downloads and the cinema wall are enabled by default; cloud and storage
+    // node indexes stay off until the user connects them on their own pages.
+    auto* sources = new QFrame(this);
+    sources->setObjectName(QStringLiteral("librarySourceCard"));
+    sources->setAttribute(Qt::WA_StyledBackground);
+    auto* sources_layout = new QVBoxLayout(sources);
+    sources_layout->setContentsMargins(14, 12, 14, 12);
+    sources_layout->setSpacing(8);
+    auto* sources_head = new QHBoxLayout;
+    sources_head->addWidget(ui::label(tr("资源来源"), sources, "rowLabel"));
+    sources_head->addStretch(1);
+    sources_head->addWidget(ui::label(tr("汇总已接入来源的轻量索引，不同步文件本体"),
+                                      sources, "summaryCaption"));
+    sources_layout->addLayout(sources_head);
+    const struct SourceSpec {
+        QString key;
+        QString title;
+        QString desc;
+        bool enabled;
+        QString connect_route;
+    } source_specs[] = {
+        {QStringLiteral("local"), tr("本机已完成"), tr("本机下载目录中的文件"), true, {}},
+        {QStringLiteral("cinema"), tr("片库海报墙"), tr("影片、季集与手工资料"), true, {}},
+        {QStringLiteral("cloud"), tr("云盘空间"), tr("云端文件索引"), false, QStringLiteral("cloud")},
+        {QStringLiteral("devices"), tr("存储节点"), tr("NAS 与路由上的文件索引"),
+         false, QStringLiteral("nas-nodes")},
+    };
+    for (const auto& spec : source_specs) {
+        auto* row = new QWidget(sources);
+        auto* row_layout = new QHBoxLayout(row);
+        row_layout->setContentsMargins(0, 0, 0, 0);
+        row_layout->setSpacing(8);
+        auto* texts = new QVBoxLayout;
+        texts->setSpacing(2);
+        texts->addWidget(ui::label(spec.title, row, "rowLabel"));
+        texts->addWidget(ui::label(spec.desc, row, "summaryCaption"));
+        row_layout->addLayout(texts);
+        row_layout->addStretch(1);
+        if (!spec.connect_route.isEmpty()) {
+            auto* connect_button = ui::button(tr("接入"), row, "smButton");
+            connect_button->setObjectName(QStringLiteral("librarySourceConnect_") + spec.key);
+            connect_button->setAccessibleName(spec.title + tr("接入"));
+            connect(connect_button, &QPushButton::clicked, this,
+                    [this, route = spec.connect_route] { emit source_connect_requested(route); });
+            row_layout->addWidget(connect_button);
+        }
+        auto* toggle = new QCheckBox(row);
+        toggle->setObjectName(QStringLiteral("librarySource_") + spec.key);
+        toggle->setAccessibleName(spec.title);
+        toggle->setChecked(spec.enabled);
+        source_toggles_.insert(spec.key, toggle);
+        connect(toggle, &QCheckBox::toggled, this, [this](bool) { rebuild(); });
+        row_layout->addWidget(toggle);
+        sources_layout->addWidget(row);
+    }
+    root->addWidget(sources);
+
     auto* bar = new QWidget(this);
     bar->setObjectName(QStringLiteral("libraryCategoryBar"));
     auto* bar_layout = new QHBoxLayout(bar);
@@ -219,6 +277,17 @@ void MyLibraryPage::show_media_settings()
 {
     MediaSettingsDialog dialog(catalog_, this);
     dialog.exec();
+}
+
+void MyLibraryPage::set_source_enabled(const QString& source, bool enabled)
+{
+    if (auto* toggle = source_toggles_.value(source)) toggle->setChecked(enabled);
+}
+
+bool MyLibraryPage::source_enabled(const QString& source) const
+{
+    const auto* toggle = source_toggles_.value(source);
+    return toggle && toggle->isChecked();
 }
 
 void MyLibraryPage::show_cinema()
@@ -416,6 +485,10 @@ void MyLibraryPage::rebuild()
         const QString path = QString::fromStdString(task.output_path);
         const auto category = library_category_for_path(path);
         if (category_ != 0 && static_cast<int>(category) != category_) continue;
+        const bool cinema_source = category == LibraryCategory::Video;
+        const QString source_key = cinema_source ? QStringLiteral("cinema")
+                                                 : QStringLiteral("local");
+        if (!source_enabled(source_key)) continue;
         if (!matches(path, term)) continue;
         rows.push_back(task);
     }
@@ -453,6 +526,10 @@ void MyLibraryPage::rebuild()
         if (!term.isEmpty()) {
             empty_title_->setText(tr("没有匹配的资源"));
             empty_body_->setText(tr("换个关键词，或清空搜索框查看当前分类。"));
+        } else if (!source_enabled(QStringLiteral("local")) &&
+                   !source_enabled(QStringLiteral("cinema"))) {
+            empty_title_->setText(tr("请至少开启一个资源来源"));
+            empty_body_->setText(tr("在上方「资源来源」中开启本机已完成或片库海报墙。"));
         } else if (category_ != 0) {
             empty_title_->setText(tr("此分类暂无资源"));
             empty_body_->setText(tr("选择「全部」查看其他已下载的文件。"));
