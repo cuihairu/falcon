@@ -446,7 +446,8 @@ if(Python3_Interpreter_FOUND AND TARGET falcon-cli AND TARGET falcon-daemon)
                 --daemon "$<TARGET_FILE:falcon-daemon>"
                 --desktop-consumer "$<TARGET_FILE:falcon_desktop_app_switch_consumer>"
                 --work-dir "${CMAKE_CURRENT_BINARY_DIR}/dlc106h_app_switch")
-    set_tests_properties(DLC106h.AppSwitchConsistency PROPERTIES LABELS DLC-106h RUN_SERIAL TRUE)
+    # SDK-002: the three-entry (CLI / daemon / desktop consumer) same-case run.
+    set_tests_properties(DLC106h.AppSwitchConsistency PROPERTIES LABELS "DLC-106h;SDK-002" RUN_SERIAL TRUE)
 endif()
 
 # Swarm rendezvous service (optional; requires falcon_ws_protocol/falcon_daemon_core from daemon package)

@@ -418,6 +418,21 @@ gtest_discover_tests(falcon_core_tests
     TEST_FILTER "NativeRegistryFactory104jTest.*"
     PROPERTIES LABELS DLC-104j)
 
+# SDK-004/005/011 and MOB-009 live inside falcon_core_tests; label them through
+# filtered discovery so `ctest -L SDK-004` etc. find them.
+gtest_discover_tests(falcon_core_tests
+    TEST_FILTER "InstanceConfigTest.*"
+    PROPERTIES LABELS SDK-004)
+gtest_discover_tests(falcon_core_tests
+    TEST_FILTER "CapabilityQueryTest.*"
+    PROPERTIES LABELS SDK-005)
+gtest_discover_tests(falcon_core_tests
+    TEST_FILTER "MultiInstanceIsolationTest.*"
+    PROPERTIES LABELS SDK-011)
+gtest_discover_tests(falcon_core_tests
+    TEST_FILTER "EventCallbackExecutorTest.*"
+    PROPERTIES LABELS MOB-009)
+
 # DLC-104k: all core test targets can include test-only support headers (not installed)
 get_property(_core_support_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_ct IN LISTS _core_support_targets)
