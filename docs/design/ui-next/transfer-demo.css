@@ -1,0 +1,72 @@
+.dx{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.dx h3{font-size:15px;margin:0}
+.dxcols,.dxpair{display:grid;grid-template-columns:minmax(160px,28%) minmax(0,1fr);gap:14px;align-items:start}
+.dxpair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.dxbox{border:1px solid var(--border);background:var(--card);border-radius:14px;padding:16px}
+.dxlist{padding:8px}
+.dxlist h3{padding:8px}
+.dxlist button,.dxtabs button{background:none;border:0;color:var(--text-2);font:inherit;text-align:left;cursor:pointer;padding:7px 12px;border-radius:8px}
+.dxlist button{display:grid;width:100%;padding:12px;gap:4px}
+.dxlist span,#targetNote,.dxkey{font-size:12px;color:var(--text-2)}
+.dxlist button:hover,.dxtabs button:hover{background:var(--card-hover)}
+.dx button[aria-pressed=true],.dxdays input:checked+span,.dxnote{color:var(--accent);background:var(--accent-soft)}
+.dx button[aria-pressed=true]{font-weight:600}
+.dx label{display:grid;gap:5px;margin:8px 0;min-width:0}
+.dx .input,.dx input[type=range]{width:100%;min-width:0}
+.dx textarea.input{height:100px;resize:vertical;font:12px/1.45 Consolas,monospace}
+.dx input{accent-color:var(--accent)}
+.dx fieldset{border:0;padding:0;margin:12px 0 0;min-width:0}
+.dx fieldset:disabled{opacity:.5}
+.dxline,.dxfoot,.dx label.dxcheck,.dxtabs,.dxkey{display:flex;align-items:center;gap:8px}
+.dxline{justify-content:space-between;margin:7px 0}
+.dxline label:not(.dxcheck),.dxcheck span{flex:1}
+.dxcheck b{white-space:nowrap;font-weight:500}
+.dxcheck input{flex-shrink:0}
+.dxfoot{border-top:1px solid var(--divider);margin-top:14px;padding-top:12px;justify-content:flex-end}
+.dxnote{padding:10px 14px;border-radius:9px;margin:9px 0;font-size:12px}
+.dxnote .dxline:last-child{margin-bottom:0}
+.dxdays{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.dxdays label{position:relative}
+.dxdays input{position:absolute;opacity:0}
+.dxdays input:focus-visible+span{outline:2px solid var(--accent)}
+.dxdays span{padding:5px;text-align:center;border-radius:7px;background:var(--track);cursor:pointer}
+.dxtabs{gap:2px;flex-wrap:wrap;margin:10px 0}
+.dxdata{display:grid;grid-template-columns:repeat(4,1fr);font-size:12px;gap:10px;margin:14px 0}
+.dxpieces{display:grid;grid-template-columns:repeat(20,1fr);gap:3px;margin:9px 0}
+.dxpieces i,.dxkey i{height:10px;background:var(--track);border-radius:2px}
+.dxkey i{width:10px}
+.dx i.done{background:var(--accent)}
+.dx i.busy{background:#e6a337}
+#dxNotice{position:fixed;bottom:42px;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:10px;background:var(--text);color:var(--window);font-size:13px;z-index:99999;pointer-events:none}
+#dxNotice button{pointer-events:auto;border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;margin-left:12px}
+[data-screen=sniff] td .btn{margin-left:10px}
+#taskFields[hidden],#newFeed[hidden]{display:none}
+#batchList{max-height:180px;overflow:auto}
+#batchList label{font-size:12px;padding:5px;border-bottom:1px solid var(--divider)}
+#batchList label:has(:disabled){color:var(--text-2)}
+.screen .page-head select.input.dx-filter{width:112px;min-width:88px;max-width:112px}
+.dxnote{color:var(--text)}
+.screen[data-screen=add-task] .modal .m-group{padding:7px 10px;margin:6px 0}
+.screen[data-screen=add-task] .modal .sub,.screen[data-screen=add-task] .modal .g-label{display:none}
+.screen[data-screen=add-task] .modal .m-foot{padding:6px 0}
+#sendTarget .dxline{margin:0}
+#sendTarget label{margin:3px 0}
+#sendTarget .btn{white-space:nowrap}
+.dx .dxpair label{margin:4px 0}
+.dx .dxline label.dxcheck{margin:0}
+.dx .dxline h3{margin:0}
+.screen:is(.dx,[data-screen=add-task],[data-screen=task-detail]) .modal-demo:has(.modal){min-height:min(590px,calc(100vh - 170px));padding:10px}
+.screen:is(.dx,[data-screen=add-task],[data-screen=task-detail]) .modal{max-height:max(340px,calc(100vh - 190px));overflow:auto}
+@media(max-width:1000px){
+.page-head:has(.dx-filter) .filter{min-width:100px;max-width:120px}
+.screen .page-head select.input.dx-filter{width:100px}
+.screen .page-head:has(.dx-filter){gap:6px}
+.dxcols{gap:10px}
+.dxbox:not(.dxlist){padding:12px}
+}
+@media(max-width:760px){
+.dxcols{grid-template-columns:1fr}
+.dxlist{display:flex;overflow:auto}
+.dxlist button{min-width:140px}
+.dxlist h3{display:none}
+}

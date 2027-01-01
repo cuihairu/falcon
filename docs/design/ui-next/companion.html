@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="warm" data-mode="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Falcon · Android 伴侣原型</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+body{display:grid;place-items:center;background:var(--control-bg);overflow:auto;margin:0;font-size:15px}
+main{width:min(100vw,410px);height:min(100dvh,790px);display:flex;flex-direction:column;background:var(--window);border-radius:24px;overflow:hidden;box-shadow:var(--shadow)}
+header,nav,article,.line{display:flex;align-items:center;gap:10px}
+header{padding:20px 18px 8px}
+header small,.line span{margin-left:auto}
+small,p{font-size:13px;color:var(--text-2);line-height:1.6}
+section{padding:14px 18px;flex:1;overflow:auto}
+h1{font-size:24px;margin-bottom:18px}
+article{display:grid;padding:16px;margin-bottom:14px;border-radius:18px;background:var(--card);border:1px solid var(--divider);overflow-wrap:anywhere}
+input,select,button{font:inherit;color:inherit;min-width:0;cursor:pointer;border:none}
+label{display:grid;gap:6px;font-size:13px}
+input:not([type=checkbox]),select,button{width:100%;background:var(--window);border-radius:12px;padding:0 12px;height:46px;font-size:15px}
+button{font-weight:600;color:var(--accent)}
+button.primary{background:var(--accent);color:var(--accent-text)}
+nav{padding:10px 14px 16px;background:var(--card)}
+nav button{background:none;color:var(--text-2)}
+nav button[aria-pressed=true],#status:not(:empty){color:var(--accent);background:var(--accent-soft)}
+#status:not(:empty){padding:12px;border-radius:10px}
+#status:empty{display:none}
+progress{width:100%;height:10px;accent-color:var(--accent)}
+@media(max-width:420px){main{border-radius:0}}
+</style>
+<main>
+<header><img src="falcon.svg" width="24" alt=""><strong>Falcon</strong><small>手机伴侣 · 离线演示</small></header>
+<section>
+<h1>下载任务</h1>
+<article>
+<div class="line"><b>来自浏览器的分享</b><span id="request">#301</span></div>
+<label>下载链接<input id="link" value="https://example.org/Ubuntu.iso" type="url"></label>
+<label>执行设备<select id="device"><option>书房 NAS</option><option>工作电脑</option></select></label>
+<label>保存目录<select id="directory"></select></label>
+<p id="space"></p>
+<p id="status" role="status"></p>
+<button class="primary" id="send">确认下发</button>
+</article>
+<div id="jobs">
+<article><b>Fedora-Workstation.iso</b><small>书房 NAS · /downloads/系统镜像</small><progress value="63" max="100"></progress><div class="line">63%<span>8.2 MB/s</span></div></article>
+</div>
+</section>
+<section hidden>
+<h1>我的设备</h1>
+<article><b>书房 NAS</b><small>可用 1.8 TB · 局域网</small><label class="line"><input id="online" type="checkbox" checked>模拟设备在线</label></article>
+<article><b>工作电脑</b><small>在线 · 可用 128 GB</small></article>
+<p>设备离线时保留未送达的请求。恢复在线后，可在任务页手动重试。</p>
+</section>
+<section hidden>
+<h1>设置</h1>
+<article><label class="line"><input id="dark" type="checkbox">深色模式</label><a href="index.html">返回桌面原型</a></article>
+<p>使用模拟分享数据。刷新页面后重置任务和设备状态。</p>
+</section>
+<nav><button aria-pressed="true">任务</button><button>设备</button><button>设置</button></nav>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const pages=document.querySelectorAll('section'),buttons=document.querySelectorAll('nav button');
+buttons.forEach((btn,i)=>btn.onclick=()=>{
+  pages.forEach((page,j)=>{page.hidden=i!==j;buttons[j].setAttribute('aria-pressed',String(j===i));});
+});
+el('dark').checked=new URLSearchParams(location.search).get('mode')==='dark';
+el('dark').onchange=()=>document.documentElement.dataset.mode=el('dark').checked?'dark':'light';
+el('dark').onchange();
+let seq=301,failed=false;
+const nas=()=>!el('device').selectedIndex;
+function update(){
+  const available=!nas()||el('online').checked;
+  el('space').textContent=available?'在线 · 可用 '+(nas()?'1.8 TB':'128 GB'):'书房 NAS 已离线';
+}
+function reset(){
+  if(failed)seq++;
+  failed=false;
+  el('request').textContent='#'+seq;
+  el('send').textContent='确认下发';
+  el('status').textContent='';
+}
+el('online').onchange=update;
+el('link').oninput=el('directory').onchange=reset;
+el('device').onchange=()=>{
+  const paths=nas()?['/downloads/系统镜像','/downloads']:['D:/Downloads','D:/Media'];
+  el('directory').replaceChildren(...paths.map(s=>new Option(s,s)));reset();update();
+};
+el('device').onchange();
+el('send').onclick=()=>{
+  let url;
+  try{url=new URL(el('link').value);if(!['http:','https:'].includes(url.protocol))throw Error();}
+  catch{el('status').textContent='请输入 HTTP 或 HTTPS 链接';return;}
+  if(nas()&&!el('online').checked){
+    failed=true;el('status').textContent='未送达 · 请在设备页恢复连接后重试，已保留请求 #'+seq;
+    el('send').textContent='重试下发';return;
+  }
+  const receipt=document.createElement('article');
+  const name=document.createElement('b'),path=document.createElement('small'),result=document.createElement('p');
+  name.textContent=url.pathname.split('/').pop()||url.hostname;
+  path.textContent=el('device').value+' · '+el('directory').value;
+  result.textContent='已接收 #'+seq+' · 排队中';
+  receipt.append(name,path,result);el('jobs').prepend(receipt);
+  failed=false;seq++;reset();el('link').value='';el('status').textContent=result.textContent;
+};
+</script>
+</html>

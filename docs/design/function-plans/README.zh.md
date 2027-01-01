@@ -1,5 +1,9 @@
 # Falcon 功能方案审阅索引
 
+**产品参考**　[16 款下载工具的特色功能与 Falcon 设计建议](../download-tools-comparison.zh.md) · [11 项功能的实现与计划覆盖](../download-tools-coverage.zh.md)
+
+**我的资源**　[片库、NFO 兼容与在线刮削授权](../media-library.zh.md)
+
 **架构入口**　[整体架构、独立库与服务边界](../architecture.zh.md)
 
 **稳定性**　[Crashpad 崩溃采集、主线程卡顿与隐私设置](../crash-diagnostics.zh.md)

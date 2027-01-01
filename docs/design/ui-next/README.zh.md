@@ -1,5 +1,23 @@
 # Falcon UI · ui-next 设计原型
 
+### 下载增强交互原型
+
+打开 [桌面原型](index.html)，可从顶栏选屏器跳到第 45–50 屏。以下操作只改变本次页面中的示例数据，刷新后重置。
+
+| 入口 | 可验证的操作 |
+| --- | --- |
+| [45 队列与计划](index.html?screen=queue-plan) · [截图](previews/dlx-queue.png) | 新建下载时选「夜间大文件」，在队列里点「查看任务」核对等待原因。 |
+| [46 自动下载](index.html?screen=auto-import) · [截图](previews/dlx-automation.png) | 编辑 RSS 或监控目录的关键词，导入匹配项，查看导入记录。 |
+| [47 刷新下载地址](index.html?screen=refresh-link) | 从失败任务的错误提示进入，切换三种校验结果。只有文件一致可续传。 |
+| [48 批量添加](index.html?screen=batch-add) · [截图](previews/dlx-batch.png) | 粘贴多行 HTTP 链接，检查同名、无效地址和勾选数量。 |
+| [49 选择媒体版本](index.html?screen=media-choice) | 在资源嗅探的视频行点「选版本」，检查画质、音轨、字幕和缺少合并组件的状态。 |
+| [50 片库](index.html?screen=cinema) · [海报墙](previews/cinema.png) · [刮削开关](previews/cinema-settings.png) | 我的资源 → 片库海报墙。切换电影与电视剧、分季、收藏、空库与离线。前往[刮削设置](index.html?screen=settings&anchor=metadata)，开启在线刮削并单独授权电影库，返回待识别影片手动匹配。关闭后再开启需重新授权。 |
+| [下载任务](index.html?screen=download-card) · [截图](previews/dlx-sources.png) | 点击「来源」，切换分段、连接管理与传输记录。分段和速度分布为示意。 |
+| [保存与命名规则](index.html?screen=settings&anchor=naming) | 试算扩展名、子目录和文件名模板，保存后到新建下载查看结果。 |
+| [新建下载](index.html?screen=add-task) · [手机伴侣](companion.html) · [手机截图](previews/dlx-phone.png) · [fnOS](fnos.html) | 桌面选择执行设备后可从回执定位任务。手机在设备页模拟离线与恢复，重试沿用请求编号。fnOS 新任务显示接收编号。 |
+
+完整设计范围见[下载工具功能覆盖分析](../download-tools-coverage.zh.md)。原型不执行定时调度、文件读写或网络请求，各平台使用独立数据。
+
 [2026-12-29 Qt 桌面体验改进与验收](qt-ux-plan.zh.md) · [实施待办](../../../todo.md#桌面界面)
 
 2026-12-15 桌面版审查 · [问题与验收条件](review.md) · [逐屏标注图](review.html)（本地打开，可切换浅色和深色）· [Qt 逐屏复核](qt-visual-audit.zh.md)（64 项） · [历史实现记录](qt-parity.zh.md)· 端侧原型：[Linux 桌面](linux-desktop.html) · [OpenWrt](openwrt.html) · [fnOS（NAS）](fnos.html) · [macOS 菜单栏](macos-menubar.html)
@@ -13,7 +31,7 @@
 
 ## 怎么审查
 
-双击 `index.html` 预览新版。顶栏选屏器覆盖全部 44 屏，选屏器底部另有下载任务、上传任务和已完成三种空状态。勾选「空队列演示」可从当前任务页开始，取消勾选可恢复示例队列。点「原版对照」查看审查时的历史截图。任务使用示例数据，导航分组、状态栏位置和显示项目等偏好保存在当前浏览器中，不会发起真实下载、传送或登录。
+双击 `index.html` 预览新版。顶栏选屏器覆盖全部 50 屏，选屏器底部另有下载任务、上传任务和已完成三种空状态。勾选「空队列演示」可从当前任务页开始，取消勾选可恢复示例队列。点「原版对照」查看审查时的历史截图。任务使用示例数据，导航分组、状态栏位置和显示项目等偏好保存在当前浏览器中，不会发起真实下载、传送或登录。
 
 本轮桌面体验改动可从下列入口复查。请在本地浏览器中打开原型，旧截图仍保留作对照。
 
@@ -170,7 +188,7 @@
 
 `../../public/design/ui-next/screens/` 下是原型导出的静态图（从本目录出发的相对路径；从仓库根看是 `docs/public/design/ui-next/screens/`）：
 
-- 原版截图存档为 3 主题色 × 亮/暗 × 27 屏 = **162 张 PNG**；目录名如 `warm-light`、`cold-dark`。新增屏在各目录末尾顺延编号（如 warm-light 的 `023-task-context-menu.png`、`024-task-detail.png`、`025-completed-context-menu.png`、`026-settings-current.png`、`027-float-detail.png`）。导出滞后于原型（44 屏）：我的资源、通知、悬浮窗紧凑形态、附近设备等新屏尚未出图，以原型为准。
+- 原版截图存档为 3 主题色 × 亮/暗 × 27 屏 = **162 张 PNG**；目录名如 `warm-light`、`cold-dark`。新增屏在各目录末尾顺延编号（如 warm-light 的 `023-task-context-menu.png`、`024-task-detail.png`、`025-completed-context-menu.png`、`026-settings-current.png`、`027-float-detail.png`）。导出滞后于原型（50 屏）：我的资源、通知、悬浮窗紧凑形态、附近设备等新屏尚未出图，以原型为准。
 - 文件名序号为导出批次号，界面名称见文件名后半段；README 与文档站引用这些图片。
 - 导出模式由 URL 参数控制：`?clean=1&theme=warm&mode=light&screen=download-table`，会隐藏评审工具条并关闭入场动画。
 
@@ -238,7 +256,7 @@
 
 ```
 ui-next/
-├── index.html   # 桌面原型入口（44 屏 + 审查工具条 + 模拟窗口壳）
+├── index.html   # 桌面原型入口（50 屏 + 审查工具条 + 模拟窗口壳）
 ├── linux-desktop.html / .css / .js # Linux 桌面与状态菜单
 ├── openwrt.html / .css / .js # LuCI 传输面板、服务设置与日志
 ├── platform.css # Linux、OpenWrt 与 fnOS 共享样式

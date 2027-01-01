@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="catalog.css">
 <link rel="stylesheet" href="nearby.css">
 <link rel="stylesheet" href="experience.css">
+<link rel="stylesheet" href="transfer-demo.css">
+<link rel="stylesheet" href="cinema.css">
 </head>
 <body>
 
@@ -151,6 +153,8 @@
         <summary class="g-title">我的下载<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item active" data-screen="download-card"><svg viewBox="0 0 24 24" class="ico"><use href="#i-download"/></svg>下载任务<span class="badge">5</span></div>
         <div class="nav-item" data-screen="completed"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg>已完成</div>
+        <div class="nav-item" data-screen="queue-plan"><svg class="ico" viewBox="0 0 24 24"><use href="#i-history"/></svg>队列与计划</div>
+        <div class="nav-item" data-screen="auto-import"><svg class="ico" viewBox="0 0 24 24"><use href="#i-bolt"/></svg>自动下载</div>
         <div class="nav-item" data-screen="my-library"><svg viewBox="0 0 24 24" class="ico"><use href="#i-folder"/></svg>我的资源</div>
         <div class="nav-item" data-screen="recycle"><svg viewBox="0 0 24 24" class="ico"><use href="#i-trash"/></svg>回收站</div>
       </details>
@@ -201,7 +205,7 @@
       <!-- ===== 下载中（卡片） ===== -->
       <section class="screen active" data-screen="download-card">
         <div class="page-head">
-          <h1>下载任务</h1><div class="spacer"></div>
+          <h1>下载任务</h1><div class="spacer"></div><select class="input dx-filter" aria-label="筛选队列"><option>全部队列</option></select>
           <input class="input filter" type="search" placeholder="筛选任务名称" aria-label="筛选任务名称">
           <select class="input density" aria-label="任务密度"><option value="normal">舒适</option><option value="compact">紧凑</option></select>
           <button class="btn sm stats-entry" data-go="download-stats">下载统计</button>
@@ -218,7 +222,7 @@
       <!-- ===== 下载中（表格） ===== -->
       <section class="screen" data-screen="download-table">
         <div class="page-head">
-          <h1>下载任务</h1><div class="spacer"></div>
+          <h1>下载任务</h1><div class="spacer"></div><select class="input dx-filter" aria-label="筛选队列"><option>全部队列</option></select>
           <input class="input filter" type="search" placeholder="筛选任务名称" aria-label="筛选任务名称">
           <select class="input density" aria-label="任务密度"><option value="normal">舒适</option><option value="compact">紧凑</option></select>
           <button class="btn sm stats-entry" data-go="download-stats">下载统计</button>
@@ -301,7 +305,7 @@
             <h3 id="detailName"></h3>
             <p id="detailStatus"></p>
             <div class="progress"><i id="detailProgress"></i></div>
-            <div class="detail-grid" id="taskFields"></div>
+            <div id="detailTabs" class="dx"></div><div id="detailExtra" class="dx"></div><div class="detail-grid" id="taskFields"></div>
             <div class="m-foot"><button class="btn" data-go="mcp-activity">查看 AI 调用记录</button><button class="btn" disabled title="下载完成后可上传">添加到云盘</button><button class="btn" data-back>关闭</button></div>
           </div>
         </div>
@@ -342,7 +346,7 @@
       <!-- ===== 我的资源（内置资源管理器，按类型自动分类） ===== -->
       <section class="screen" data-screen="my-library">
         <div class="page-head">
-          <div><h1>我的资源</h1></div>
+          <div><h1>我的资源</h1></div><button class="btn primary" data-go="cinema">片库海报墙</button>
           <div class="spacer"></div><input class="input" type="search" placeholder="搜索资源" aria-label="搜索资源" id="libSearch">
         </div>
         <div class="states" id="libCats" aria-label="按类型筛选">
@@ -403,7 +407,7 @@
       <!-- ===== 资源嗅探 ===== -->
       <section class="screen" data-screen="sniff">
         <div class="page-head">
-          <h1>资源嗅探</h1>
+          <h1>资源嗅探</h1><div class="spacer"></div><button class="btn" data-go="media-choice">选择媒体版本</button>
         </div>
         <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>浏览器扩展主动发送到 Falcon 的资源会保存在本机。这里的记录不包含 Cookie，也不代表任务已创建。</div></div>
         <div class="section-card">
@@ -433,7 +437,7 @@
       <section class="screen" data-screen="cloud">
         <div class="page-head">
           <div><h1>云盘空间</h1></div>
-          <div class="spacer"></div><button class="btn primary" data-go="add-node"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>添加云存储</button>
+          <div class="spacer"></div><button class="btn sendNas">远程下载</button><button class="btn primary" data-go="add-node"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>添加云存储</button>
         </div>
         <div class="node-grid" style="margin-bottom:14px">
           <div class="node-card">
@@ -504,7 +508,7 @@
       <section class="screen" data-screen="nas-nodes">
         <div class="page-head">
           <div><h1>我的设备</h1></div>
-          <div class="spacer"></div><button class="btn primary" data-go="add-node"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>添加节点</button>
+          <div class="spacer"></div><button class="btn sendNas">远程下载</button><button class="btn primary" data-go="add-node"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>添加节点</button>
         </div>
 
         <div class="node-grid">
@@ -720,7 +724,7 @@
         </div>
         <article class="stats-card"><h2>每日下载流量</h2><div class="stats-chart" aria-label="最近七天每天下载流量柱状图"><div><i style="height:42%"></i><span>周一</span></div><div><i style="height:68%"></i><span>周二</span></div><div><i style="height:51%"></i><span>周三</span></div><div><i style="height:83%"></i><span>周四</span></div><div><i style="height:61%"></i><span>周五</span></div><div><i style="height:100%"></i><span>周六</span></div><div><i style="height:72%"></i><span>周日</span></div></div></article>
         <div class="stats-detail-grid">
-          <article class="stats-card"><h2>下载来源</h2><div class="stats-source-row"><span>原站</span><div class="source-bar"><i style="width:60%"></i></div><strong>11.16 GB</strong><small>60%</small></div><div class="stats-source-row"><span>P2P</span><div class="source-bar"><i class="p2p-bar" style="width:40%"></i></div><strong>7.44 GB</strong><small>40%</small></div></article>
+          <article class="stats-card"><h2>下载来源 · 有效数据贡献</h2><div class="stats-source-row"><span>原站</span><div class="source-bar"><i style="width:60%"></i></div><strong>11.16 GB</strong><small>60%</small></div><div class="stats-source-row"><span>P2P</span><div class="source-bar"><i class="p2p-bar" style="width:40%"></i></div><strong>7.44 GB</strong><small>40%</small></div></article>
           <article class="stats-card"><h2>资源分类</h2><div class="category-table"><div><span>影视</span><b>8.12 GB</b><span>44%</span></div><div><span>软件</span><b>5.96 GB</b><span>32%</span></div><div><span>文档</span><b>2.84 GB</b><span>15%</span></div><div><span>其他</span><b>1.68 GB</b><span>9%</span></div></div></article>
         </div>
       </section>
@@ -914,10 +918,10 @@
         <div class="modal-demo">
           <div class="modal-backdrop"></div>
           <div class="modal wide">
-            <h3>新建下载</h3><div class="sub">粘贴下载地址或磁力链接，确认保存位置。</div>
+            <div class="row"><h3>新建下载</h3><div class="spacer"></div><button class="btn sm" data-go="batch-add">批量添加</button></div><div class="sub">粘贴下载地址或磁力链接，确认保存位置。</div>
             <div class="m-group"><label for="url">下载链接</label><input id="url" class="input" type="url" placeholder="https://… 或 magnet:…" style="width:100%"></div>
             <div class="m-group"><div class="g-label">保存</div><div class="form-grid"><div class="fl">文件名：</div><input class="input" aria-label="文件名" value="ubuntu-24.04.3-desktop-amd64.iso"><div class="fl">保存路径：</div><div class="row"><input class="input" value="/home/cui/Downloads"><button class="btn sm">浏览…</button></div></div></div>
-            <details class="m-group" id="taskOptions"><summary>高级选项 <span class="muted tiny" id="optionCount"></span></summary><div class="form-grid"><div class="fl">连接数：</div><input class="input" style="width:90px" value="4"><div class="fl">做种份额比：</div><input class="input" style="width:90px" value="1.00"><div class="fl">做种时长：</div><input class="input" style="width:130px" value="不限时"><div class="fl">User Agent：</div><input class="input" value="Falcon/1.0"><div class="fl">Referer：</div><input class="input" placeholder="https://example.com/"><div class="fl">Cookies：</div><textarea class="input" placeholder="name=value; ..."></textarea></div></details>
+            <div id="sendTarget" class="dx"></div><details class="m-group" id="taskOptions"><summary>高级选项 <span class="muted tiny" id="optionCount"></span></summary><div class="form-grid"><div class="fl">连接数：</div><input class="input" style="width:90px" value="4"><div class="fl">做种份额比：</div><input class="input" style="width:90px" value="1.00"><div class="fl">做种时长：</div><input class="input" style="width:130px" value="不限时"><div class="fl">User Agent：</div><input class="input" value="Falcon/1.0"><div class="fl">Referer：</div><input class="input" placeholder="https://example.com/"><div class="fl">Cookies：</div><textarea class="input" placeholder="name=value; ..."></textarea></div></details>
             <div class="m-foot"><button class="btn" data-back>取消</button><button class="btn primary" id="startTask">开始下载</button></div>
           </div>
         </div>
@@ -1473,6 +1477,17 @@
         <div id="lanResults"></div>
         <p class="muted tiny">仅显示当前局域网内可发现的设备。临时传送需对方确认，不会自动配对。</p>
       </section>
+      <section class="screen dx" data-screen="queue-plan"><div class="page-head"><h1>队列与计划</h1><div class="spacer"></div><button class="btn primary" id="newPlan">＋ 新建队列</button></div><div id="plans"></div></section>
+      <section class="screen dx" data-screen="auto-import"><div class="page-head"><h1>自动下载</h1><div class="spacer"></div><button class="btn primary" id="newFeed">＋ 添加订阅</button></div><div id="feeds"></div></section>
+      <section class="screen dx" data-screen="refresh-link"><div class="page-head"><h1>刷新下载地址</h1></div><div class="modal-demo"><div class="modal-backdrop"></div><div class="modal wide" id="refresh-linkBody"></div></div></section>
+      <section class="screen dx" data-screen="batch-add"><div class="page-head"><h1>批量添加下载</h1></div><div class="modal-demo"><div class="modal-backdrop"></div><div class="modal wide" id="batch-addBody"></div></div></section>
+      <section class="screen dx" data-screen="media-choice"><div class="page-head"><h1>选择媒体版本</h1></div><div class="modal-demo"><div class="modal-backdrop"></div><div class="modal wide" id="media-choiceBody"></div></div></section>
+      <section class="screen" data-screen="cinema">
+        <div class="page-head"><button class="btn sm" data-go="my-library">‹ 我的资源</button><h1>片库</h1><div class="spacer"></div>
+          <input id="filmSearch" type="search" class="input" placeholder="搜索片名或年份" aria-label="搜索片名或年份">
+          <button class="btn" id="filmConfig">刮削设置</button></div>
+        <div id="cinema" class="dx"></div>
+      </section>
     </main>
   </div>
   <footer hidden id="statusBar" aria-label="全局状态栏">
@@ -1532,6 +1547,8 @@
 </dialog>
 <script src="nearby.js"></script>
 <script src="catalog.js"></script>
+<script src="transfer-demo.js"></script>
+<script src="cinema.js"></script>
 <script src="app.js"></script>
 <script src="uploads.js"></script>
 </body>

@@ -137,7 +137,7 @@
     const [amount,unit] = job.size.split(' ');
     const done = unit ? Number((Number(amount)*job.pct/100).toFixed(2))+' '+unit : '0 B';
     const fields = [
-      ['文件名',job.name],['任务编号',job.gid],['保存目录',job.dir],
+      ['文件名',job.name],['执行设备','书房 · 飞牛 NAS'],['任务编号',job.gid],['保存目录',job.dir],
       ['任务状态',labels[job.state]],['下载进度',done+' / '+job.size+'（'+job.pct+'%）']
     ];
     if (job.error) fields.push(['失败原因',job.error]);
@@ -155,6 +155,7 @@
     title.append(node('strong',job.name));
     title.title = '查看任务详情';
     details.append(title,path);
+    if(job.received)details.append(node('small','书房 NAS 已接收 · #'+Number(job.gid),'muted'));
     file.append(extension(job.name),details);
     const meter = node('div','','meter');
     const stats = node('small',job.size,'flex');
@@ -238,7 +239,7 @@
     if (!e.target.reportValidity()) return;
     const name = /^magnet:/i.test(url) ? '磁力链接任务' : url.replace(/^[^:]+:\/\/[^/?#]*/,'').split(/[?#]/)[0].split('/').pop();
     jobs.unshift({gid:String(++lastId).padStart(16,'0'), name:name || '新下载任务',
-      dir, size:'等待元数据', pct:0, speed:0, state:'waiting'});
+      dir, received:true, size:'等待元数据', pct:0, speed:0, state:'waiting'});
     if (inside(dir)) {
       let path = '/downloads';
       for (const part of dir.split('/').slice(2)) {

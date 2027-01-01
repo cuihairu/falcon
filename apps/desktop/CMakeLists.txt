@@ -75,7 +75,21 @@ set(SOURCES
     src/pages/download_page_selection.cpp
     src/pages/upload_page.cpp
     src/pages/library_page.cpp
+    src/services/media_nfo.cpp
+    src/services/media_nfo.hpp
+    src/services/media_index.cpp
+    src/services/media_index.hpp
+    src/services/media_catalog.cpp
+    src/services/media_catalog.hpp
     src/pages/my_library_page.cpp
+    src/pages/cinema_page.hpp
+    src/pages/cinema_page.cpp
+    src/dialogs/media_details_dialog.hpp
+    src/dialogs/media_details_dialog.cpp
+    src/dialogs/media_settings_dialog.hpp
+    src/dialogs/media_settings_dialog.cpp
+    src/widgets/cinema_cover.hpp
+    src/widgets/cinema_cover.cpp
     src/pages/communication_pages.cpp
     src/pages/lan_resources_page.cpp
     src/services/nearby_browser.cpp
