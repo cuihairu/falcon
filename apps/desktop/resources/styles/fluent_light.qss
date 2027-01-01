@@ -772,7 +772,7 @@ QMenu#trayMenu::item {
     padding: 5px 9px 5px 9px;
     margin: 0;
     border-radius: 6px;
-    font-size: 12.5px;
+    font-size: 13px;
 }
 
 QMenu#trayMenu::separator {
@@ -782,8 +782,8 @@ QMenu#trayMenu::separator {
 }
 
 QMenu#trayMenu::indicator {
-    width: 10px;
-    height: 10px;
+    width: 12px;
+    height: 12px;
     subcontrol-origin: padding;
     subcontrol-position: right center;
     right: 9px;
@@ -803,7 +803,7 @@ QMenu#trayMenuSub::item {
     padding: 5px 9px 5px 9px;
     margin: 0;
     border-radius: 6px;
-    font-size: 12.5px;
+    font-size: 13px;
 }
 
 QMenu#trayMenuSub::indicator {
@@ -822,7 +822,7 @@ QWidget#trayMenuHeader {
 
 QLabel#trayMenuBrand {
     color: {{text}};
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 750;
 }
 

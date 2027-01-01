@@ -46,6 +46,7 @@
 #include <QFontMetrics>
 #include <QPalette>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QProxyStyle>
 #include <QStyle>
 #ifdef Q_OS_WIN
@@ -1138,7 +1139,7 @@ TEST_F(ThemeManagerTest, TrayMenuPopupHasRoundedRulesWithoutSquareShadow)
         EXPECT_TRUE(item.contains(QStringLiteral("padding: 5px 9px 5px 9px;")));
         EXPECT_TRUE(item.contains(QStringLiteral("margin: 0;")));
         EXPECT_TRUE(item.contains(QStringLiteral("border-radius: 6px;")));
-        EXPECT_TRUE(item.contains(QStringLiteral("font-size: 12.5px;")));
+        EXPECT_TRUE(item.contains(QStringLiteral("font-size: 13px;")));
         const QString sep = block(qss, QStringLiteral("QMenu#trayMenu::separator {"));
         EXPECT_TRUE(sep.contains(QStringLiteral("margin: 5px 4px;")));
         EXPECT_TRUE(block(qss, QStringLiteral("QMenu#trayMenu::indicator {"))
@@ -1150,9 +1151,13 @@ TEST_F(ThemeManagerTest, TrayMenuPopupHasRoundedRulesWithoutSquareShadow)
         EXPECT_TRUE(block(qss, QStringLiteral("QWidget#trayMenuHeader {"))
                         .contains(QStringLiteral("background: transparent;")));
         EXPECT_TRUE(block(qss, QStringLiteral("QLabel#trayMenuBrand {"))
-                        .contains(QStringLiteral("font-size: 12.5px;")));
+                        .contains(QStringLiteral("font-size: 13px;")));
         EXPECT_TRUE(block(qss, QStringLiteral("QLabel#trayMenuSummary {"))
                         .contains(QStringLiteral("font-size: 11px;")));
+        // Windows PreferFullHinting softens strokes at fractional pixel sizes.
+        EXPECT_FALSE(QRegularExpression(QStringLiteral("font-size:\\s*\\d+\\.\\d+px"))
+                         .match(qss)
+                         .hasMatch());
     }
 
     QWidget parent;

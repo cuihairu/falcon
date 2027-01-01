@@ -67,7 +67,7 @@ def check(proto_html: str, proto_css: str, light_qss: str, dark_qss: str,
         (".tm-brand {", ["gap: 6px;"]),
         (".tm-brand svg {", ["width: 16px;", "height: 16px;", "color: var(--accent);"]),
         (".tm-head {", ["padding: 7px 9px 9px;", "margin-bottom: 5px;", "gap: 2px;"]),
-        (".tm-item {", ["padding: 5px 9px;", "border-radius: 6px;", "font-size: 12.5px;"]),
+        (".tm-item {", ["padding: 5px 9px;", "border-radius: 6px;", "font-size: 13px;"]),
         (".tm-sep {", ["height: 1px;", "margin: 5px 4px;"]),
         (".tm-sub {", ["width: 146px;", "padding: 5px;", "border-radius: 8px;"]),
     ]
@@ -80,11 +80,12 @@ def check(proto_html: str, proto_css: str, light_qss: str, dark_qss: str,
     qss_expectations = [
         ("QMenu#trayMenu {", ["min-width: 232px;", "padding: 6px;", "border-radius: 9px;"]),
         ("QMenu#trayMenu::item {", ["padding: 5px 9px 5px 9px;", "margin: 0;",
-                                    "border-radius: 6px;", "font-size: 12.5px;"]),
+                                    "border-radius: 6px;", "font-size: 13px;"]),
         ("QMenu#trayMenu::separator {", ["margin: 5px 4px;"]),
-        ("QMenu#trayMenu::indicator {", ["subcontrol-position: right center;"]),
+        ("QMenu#trayMenu::indicator {", ["subcontrol-position: right center;",
+                                        "width: 12px;", "height: 12px;"]),
         ("QMenu#trayMenuSub {", ["min-width: 146px;", "padding: 5px;", "border-radius: 8px;"]),
-        ("QLabel#trayMenuBrand {", ["font-size: 12.5px;", "font-weight: 750;"]),
+        ("QLabel#trayMenuBrand {", ["font-size: 13px;", "font-weight: 750;"]),
         ("QLabel#trayMenuSummary {", ["font-size: 11px;"]),
     ]
     for theme, qss in [("light", light_qss), ("dark", dark_qss)]:
@@ -93,6 +94,9 @@ def check(proto_html: str, proto_css: str, light_qss: str, dark_qss: str,
             for token in expected:
                 if _norm(token) not in _norm(block):
                     errors.append(f"{theme} QSS {selector} missing {token}")
+        if re.search(r"font-size:\s*\d+\.\d+px", qss):
+            errors.append(f"{theme} QSS uses fractional pixel font-size "
+                          "(blurry under Windows PreferFullHinting)")
 
     for token in ["FalconGlyph", "ColorRole::Accent", "QSize(16, 16)",
                   "setMinimumWidth(232)", "setContentsMargins(9, 7, 9, 14)",
