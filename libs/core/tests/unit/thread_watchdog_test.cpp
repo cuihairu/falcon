@@ -64,7 +64,10 @@ TEST(ThreadWatchdogTest, SamplesStallAndClosesDurationOnRecovery) {
 TEST(ThreadWatchdogTest, CooldownSuppressesConsecutiveStalls) {
     // Use timings wide enough that the monitor thread can be scheduled on a
     // loaded CI runner inside the (threshold, suspend gap) reporting window.
-    falcon::ThreadWatchdog watchdog(60ms, 600ms, sample_frames);
+    // The cooldown must exceed the entire wait budget (2000ms poll plus the
+    // two 120ms stalls below); otherwise CI scheduling delays can expire the
+    // cooldown before the suppression assertion and emit a second event.
+    falcon::ThreadWatchdog watchdog(60ms, 10000ms, sample_frames);
     watchdog.start(7);
 
     suspend_for(120ms);
@@ -77,6 +80,7 @@ TEST(ThreadWatchdogTest, CooldownSuppressesConsecutiveStalls) {
     ASSERT_TRUE(wait_until(
         [&] { first = watchdog.take_events(); return !first.empty(); },
         2000ms));
+    ASSERT_EQ(first.size(), 1u);
 
     // A second stall inside the cooldown window is suppressed, so no further
     // event arrives until the cooldown has elapsed.
