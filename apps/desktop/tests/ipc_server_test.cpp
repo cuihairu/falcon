@@ -21,6 +21,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QHostAddress>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTcpServer>
@@ -234,6 +235,49 @@ TEST_F(HttpIpcServerTest, LowercaseGetMethodAccepted)
     EXPECT_TRUE(raw.startsWith("HTTP/1.1 200 ")) << raw.toStdString();
 }
 
+TEST_F(HttpIpcServerTest, BatchOnlyQueuesOnePreviewAndNeverSingleCreates)
+{
+    const QJsonArray urls{"https://example.org/a", "https://example.org/b"};
+    auto request = add_request({{"urls", urls}, {"cookies", "ignored"}, {"directory", "/ignored"}});
+    request.replace("POST /v1/add ", "POST /v1/add-batch ");
+    EXPECT_TRUE(exchange(request).startsWith("HTTP/1.1 503 "));
+    QStringList received;
+    int singles = 0;
+    QObject::connect(&server, &HttpIpcServer::download_requested,
+                     &server, [&](const IncomingDownloadRequest&) { ++singles; });
+    server.set_batch_handler([&](const QStringList& links) {
+        if (!received.isEmpty()) return false;
+        received = links;
+        return true;
+    });
+    const auto response = exchange(request);
+    EXPECT_TRUE(response.startsWith("HTTP/1.1 202 "));
+    EXPECT_TRUE(response.contains("\"pending\":true"));
+    EXPECT_EQ(received, QStringList({"https://example.org/a", "https://example.org/b"}));
+    EXPECT_TRUE(exchange(request).startsWith("HTTP/1.1 409 "));
+    EXPECT_EQ(singles, 0);
+}
+
+TEST_F(HttpIpcServerTest, BatchRequiresWebLinksAndRejectsUntrustedOrigin)
+{
+    int calls = 0;
+    server.set_batch_handler([&](const QStringList&) { ++calls; return true; });
+    const auto batch = [](const QJsonArray& urls) {
+        auto request = add_request({{"urls", urls}});
+        return request.replace("POST /v1/add ", "POST /v1/add-batch ");
+    };
+    EXPECT_TRUE(exchange(batch({})).startsWith("HTTP/1.1 400 "));
+    EXPECT_TRUE(exchange(batch({"file:///file.txt"})).startsWith("HTTP/1.1 400 "));
+    EXPECT_TRUE(exchange(batch({"https://a.test/\nhttps://b.test/"})).startsWith("HTTP/1.1 400 "));
+    auto request = batch({"https://a.test/a"});
+    request.replace("Host: localhost", "Host: localhost\r\nOrigin: https://web.test");
+    EXPECT_TRUE(exchange(request).startsWith("HTTP/1.1 400 "));
+    QJsonArray large;
+    for (int i = 0; i < 501; ++i) large.append("https://example.org/x");
+    EXPECT_TRUE(exchange(batch(large)).startsWith("HTTP/1.1 400 "));
+    EXPECT_EQ(calls, 0);
+}
+
 // ---------- POST /v1/add ----------
 
 TEST_F(HttpIpcServerTest, PostAddReturns202AndEmitsTrimmedRequest)
@@ -419,6 +463,13 @@ TEST_F(HttpIpcServerTest, PartialBodyCompletesWhenRemainderArrives)
     client.flush();
     EXPECT_TRUE(spin_until([&] { return response_complete(received); }));
     EXPECT_TRUE(received.startsWith("HTTP/1.1 202 ")) << received.toStdString();
+}
+
+TEST_F(HttpIpcServerTest, OversizedDeclaredLengthDoesNotWaitForBody)
+{
+    const auto received = exchange("POST /v1/add-batch HTTP/1.1\r\nHost: localhost\r\n"
+                                   "Content-Length: 262144\r\n\r\n");
+    EXPECT_TRUE(received.startsWith("HTTP/1.1 413 "));
 }
 
 TEST_F(HttpIpcServerTest, OversizeRequestReturns413)

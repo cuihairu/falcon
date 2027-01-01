@@ -40,64 +40,125 @@ async function collectLinks(tabId) {
   return first && Array.isArray(first.result) ? first.result : [];
 }
 
-function applyFilter() {
+let sending = false;
+const group = document.getElementById("group");
+
+function preview(link) {
+  let name = "";
+  try {
+    const leaf = new URL(link.url).pathname.split("/").pop();
+    name = decodeURIComponent(leaf || "download");
+  } catch { name = "download"; }
+  const ext = name.match(/\.([a-z0-9]{1,10})$/i);
+  return { name, type: ext ? ext[1].toUpperCase() : i18n("batchOther") };
+}
+
+function matchesFilter(link) {
   const needle = document.getElementById("filter").value.trim().toLowerCase();
+  const { name, type } = preview(link);
+  return (!group.value || group.value === type) &&
+    (!needle || [name, link.text, link.url].join("\n").toLowerCase().includes(needle));
+}
+
+function selectable(link) {
+  return !link.status || ["failed", "busy", "unsupported", "large", "upgrade"].includes(link.status);
+}
+
+function applyFilter() {
   const listEl = document.getElementById("linkList");
   listEl.replaceChildren();
-
+  const selection = group.value;
+  const types = [...new Set(allLinks.map(link => preview(link).type))].sort();
+  group.replaceChildren(new Option(i18n("batchAllTypes"), ""), ...types.map(t => new Option(t, t)));
+  if (types.includes(selection)) group.value = selection;
   let visible = 0;
   let checked = 0;
+  let retry = 0;
   for (const link of allLinks) {
-    const hay = `${link.text}\n${link.url}`.toLowerCase();
-    if (needle && !hay.includes(needle)) continue;
+    if (!matchesFilter(link)) continue;
     visible++;
-
     const label = document.createElement("label");
     label.className = "linkItem";
-
     const box = document.createElement("input");
     box.type = "checkbox";
-    box.checked = link.checked;
-    box.dataset.url = link.url;
+    box.checked = !!link.checked && selectable(link);
+    box.disabled = sending || !selectable(link);
     box.addEventListener("change", () => {
       link.checked = box.checked;
       updateCount();
     });
-
     const main = document.createElement("span");
     main.className = "linkMain";
-
     const text = document.createElement("span");
     text.className = "linkText";
     text.textContent = link.text;
-
+    const path = document.createElement("span");
+    path.className = "linkUrl";
+    const { name, type } = preview(link);
+    path.textContent = type + "  ·  " + i18n("batchTarget") + "/" + name;
     const url = document.createElement("span");
     url.className = "linkUrl";
     url.textContent = link.url;
-
-    main.append(text, url);
+    main.append(text, path, url);
     label.append(box, main);
+    if (link.status) {
+      const badge = document.createElement("span");
+      badge.className = "linkResult";
+      badge.textContent = i18n("batchState_" + link.status) + (link.id ? " #" + link.id : "");
+      label.append(badge);
+    }
     listEl.appendChild(label);
-    if (link.checked) checked++;
+    if (box.checked) checked++;
+    if (link.status && selectable(link)) retry++;
   }
-
-  document.getElementById("countInfo").textContent = `${checked} / ${visible}`;
+  document.getElementById("countInfo").textContent = checked + " / " + visible;
+  document.getElementById("send").disabled = sending || !checked;
+  document.getElementById("retry").disabled = sending || !retry;
 }
 
 function updateCount() {
-  applyFilter();
+  const boxes = document.querySelectorAll("#linkList input");
+  const checked = Array.from(boxes).filter(box => box.checked).length;
+  document.getElementById("countInfo").textContent = checked + " / " + boxes.length;
+  document.getElementById("send").disabled = sending || !checked;
 }
 
 function setAll(checked) {
-  const needle = document.getElementById("filter").value.trim().toLowerCase();
   for (const link of allLinks) {
-    if (!needle) {
-      link.checked = checked;
-      continue;
-    }
-    const hay = `${link.text}\n${link.url}`.toLowerCase();
-    if (hay.includes(needle)) link.checked = checked;
+    if (matchesFilter(link) && selectable(link)) link.checked = checked;
   }
+  applyFilter();
+}
+
+async function sendSelected(retryOnly) {
+  if (sending) return;
+  const entries = allLinks.filter(link => matchesFilter(link) && selectable(link) &&
+    (retryOnly ? link.status : link.checked));
+  if (!entries.length) return;
+  const status = document.getElementById("sendStatus");
+  if (entries.length > MAX_LINKS) {
+    status.textContent = i18n("batchState_large");
+    return;
+  }
+  sending = true;
+  status.textContent = i18n("batchSending");
+  applyFilter();
+  let response;
+  try {
+    response = await api.runtime.sendMessage({
+      type: "sendUrlsToFalcon",
+      urls: entries.map(link => link.url),
+      referrer: sourceTabUrl,
+    });
+  } catch { /* A missing response cannot be replayed safely. */ }
+  entries.forEach((link, index) => {
+    const row = response?.results?.[index];
+    link.status = row?.index === index ? row.status : "unknown";
+    link.id = row?.id;
+    link.checked = false;
+  });
+  status.textContent = i18n("batchSent") + " " + (response?.sent || 0) + "/" + entries.length;
+  sending = false;
   applyFilter();
 }
 
@@ -147,7 +208,7 @@ async function startCrawl() {
       .filter((item) => !existing.has(item.url));
     allLinks = allLinks.concat(added);
     applyFilter();
-    if (allLinks.length > 0) document.getElementById("send").disabled = false;
+
     document.getElementById("statusText").textContent = result.cancelled
       ? i18n("crawlCancelled")
       : i18n("crawlDone", { count: String(added.length) });
@@ -166,6 +227,8 @@ function cancelCrawl() {
 }
 
 async function main() {
+  group.setAttribute("aria-label", i18n("batchAllTypes"));
+  document.getElementById("retry").textContent = i18n("batchRetry");
   document.getElementById("title").textContent = i18n("batchTitle");
   document.getElementById("filter").placeholder = i18n("batchFilterPlaceholder");
   document.getElementById("selectAll").textContent = i18n("batchSelectAll");
@@ -177,8 +240,6 @@ async function main() {
   sourceTabId = raw !== null && raw !== "" ? Number(raw) : null;
 
   const statusEl = document.getElementById("statusText");
-  const listEl = document.getElementById("linkList");
-  const sendStatusEl = document.getElementById("sendStatus");
   const sendBtn = document.getElementById("send");
 
   document.getElementById("crawlScopeLabel").textContent = i18n("crawlScopeLabel");
@@ -189,6 +250,14 @@ async function main() {
   document.getElementById("crawlCancel").textContent = i18n("crawlCancel");
   document.getElementById("crawlStart").addEventListener("click", () => { void startCrawl(); });
   document.getElementById("crawlCancel").addEventListener("click", cancelCrawl);
+
+  document.getElementById("filter").addEventListener("input", applyFilter);
+  document.getElementById("selectAll").addEventListener("click", () => setAll(true));
+  document.getElementById("selectNone").addEventListener("click", () => setAll(false));
+
+  sendBtn.addEventListener("click", () => { void sendSelected(false); });
+  document.getElementById("retry").addEventListener("click", () => { void sendSelected(true); });
+  group.addEventListener("change", applyFilter);
 
   if (sourceTabId === null || !Number.isFinite(sourceTabId)) {
     statusEl.textContent = i18n("batchEmpty");
@@ -216,40 +285,8 @@ async function main() {
     return;
   }
 
-  statusEl.textContent = "";
-  if (allLinks.length === 0) {
-    statusEl.textContent = i18n("batchEmpty");
-    sendBtn.disabled = true;
-    return;
-  }
-
-  sendBtn.disabled = false;
+  statusEl.textContent = allLinks.length ? "" : i18n("batchEmpty");
   applyFilter();
-
-  document.getElementById("filter").addEventListener("input", applyFilter);
-  document.getElementById("selectAll").addEventListener("click", () => setAll(true));
-  document.getElementById("selectNone").addEventListener("click", () => setAll(false));
-
-  sendBtn.addEventListener("click", async () => {
-    const urls = allLinks.filter((x) => x.checked).map((x) => x.url);
-    if (urls.length === 0) {
-      sendStatusEl.textContent = i18n("batchNoneSelected");
-      return;
-    }
-    sendBtn.disabled = true;
-    sendStatusEl.textContent = "";
-    const res = await api.runtime.sendMessage({
-      type: "sendUrlsToFalcon",
-      urls,
-      referrer: sourceTabUrl,
-    });
-    if (res && res.ok) {
-      sendStatusEl.textContent = `${i18n("batchSent")}: ${res.sent}/${urls.length}`;
-    } else {
-      sendStatusEl.textContent = `${i18n("failed")}${res && res.error ? `: ${res.error}` : ""}`;
-    }
-    sendBtn.disabled = false;
-  });
 }
 
 main();

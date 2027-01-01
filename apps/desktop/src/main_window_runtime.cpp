@@ -259,6 +259,16 @@ void MainWindow::setup_ipc_server()
     connect(ipc_server_, &HttpIpcServer::download_requested, this, &MainWindow::on_download_requested);
     // 只读查询端点的数据源（缓存由 on_tasks_refreshed/on_stats_refreshed 更新，
     // 两者都在 GUI 线程，与本服务器同线程，回调内直接读无并发问题）
+    ipc_server_->set_batch_handler([this](const QStringList& urls) {
+        if (batch_open_ || QApplication::activeModalWidget()) return false;
+        batch_open_ = true;
+        // Acknowledge before the modal dialog starts its own event loop.
+        QTimer::singleShot(0, this, [this, urls] {
+            batch_open_ = false;
+            show_batch_download_dialog(urls);
+        });
+        return true;
+    });
     ipc_server_->set_tasks_provider([this]() {
         return build_ipc_tasks_json(latest_task_snapshots_);
     });

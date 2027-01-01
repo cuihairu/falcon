@@ -77,7 +77,7 @@ public:
         result.id = task->id();
         if (start_immediately) {
             if (!engine_->start_task(result.id)) {
-                engine_->discard_unstarted_task(result.id);
+                result.outcome_unknown = !engine_->discard_unstarted_task(result.id);
                 result.error = "Could not start download task";
                 return result;
             }
@@ -341,11 +341,14 @@ public:
         auto gid = client_.add_uri({url}, rpc_options, &err);
         if (!gid) {
             result.error = err.message.empty() ? "addUri failed" : err.message;
+            result.outcome_unknown = err.code == 0 || err.code == -32000
+                                     || err.code == -32700 || err.code == -32600;
             return result;
         }
         auto id = falcon::daemon::rpc::task_id_from_gid(*gid);
         if (!id) {
             result.error = "daemon returned invalid gid: " + *gid;
+            result.outcome_unknown = true;
             return result;
         }
         result.ok = true;

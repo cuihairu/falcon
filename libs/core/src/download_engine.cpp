@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <filesystem>
 #include <mutex>
+#include <string_view>
+#include <unordered_map>
 
 // 临时日志宏
 #define LOG_ERROR(msg) falcon::log_error(msg)
@@ -259,14 +261,14 @@ public:
         std::vector<DownloadTask::Ptr> tasks;
         tasks.reserve(urls.size());
 
-        for (const auto& url : urls) {
+        for (std::size_t index = 0; index < urls.size(); ++index) {
             try {
-                auto task = add_task(url, options);
+                auto task = add_task(urls[index], options);
                 if (task) {
                     tasks.push_back(task);
                 }
-            } catch (const std::exception& e) {
-                LOG_ERROR("Failed to add task for URL: " + url + " Error: " + e.what());
+            } catch (const std::exception&) {
+                LOG_ERROR("Failed to add batch task at index " + std::to_string(index));
             }
         }
 
@@ -565,6 +567,51 @@ std::vector<DownloadTask::Ptr> DownloadEngine::add_tasks(
     const std::vector<std::string>& urls,
     const DownloadOptions& options) {
     return impl_->add_tasks(urls, options);
+}
+
+std::vector<BatchAddResult> DownloadEngine::add_tasks_detailed(
+    const std::vector<std::string>& urls, const DownloadOptions& options) {
+    std::vector<BatchAddResult> results;
+    results.reserve(urls.size());
+    std::unordered_map<std::string_view, std::size_t> first;
+    first.reserve(urls.size());
+    for (const auto& url : urls) {
+        const auto index = results.size();
+        results.push_back({index, BatchAddStatus::Failed, std::nullopt, std::nullopt});
+        auto& result = results.back();
+        if (url.empty()) {
+            result.status = BatchAddStatus::InvalidUrl;
+            continue;
+        }
+        const auto [it, inserted] = first.emplace(url, index);
+        if (!inserted) {
+            result.status = BatchAddStatus::Duplicate;
+            result.duplicate_of = it->second;
+            continue;
+        }
+        try {
+            if (auto task = add_task(url, options)) {
+                result.task_id = task->id();
+                result.status = BatchAddStatus::Created;
+            }
+        } catch (const InvalidURLException&) {
+            result.status = BatchAddStatus::InvalidUrl;
+        } catch (const UnsupportedProtocolException&) {
+            result.status = BatchAddStatus::UnsupportedProtocol;
+        } catch (const CapabilityDeniedException&) {
+            result.status = BatchAddStatus::CapabilityDenied;
+        } catch (const FileIOException&) {
+            result.status = BatchAddStatus::FileError;
+        } catch (const std::filesystem::filesystem_error&) {
+            result.status = BatchAddStatus::FileError;
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::exception&) {
+            // Exception messages can contain signed URLs or local paths.
+            result.status = BatchAddStatus::Failed;
+        }
+    }
+    return results;
 }
 
 DownloadTask::Ptr DownloadEngine::get_task(TaskId id) const {

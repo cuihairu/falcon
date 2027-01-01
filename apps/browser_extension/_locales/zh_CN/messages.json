@@ -227,6 +227,51 @@
   "batchClear": {
     "message": "全不选"
   },
+  "batchSending": {
+    "message": "正在提交…"
+  },
+  "batchOther": {
+    "message": "其他"
+  },
+  "batchAllTypes": {
+    "message": "全部类型"
+  },
+  "batchTarget": {
+    "message": "预计保存到默认目录"
+  },
+  "batchRetry": {
+    "message": "重试失败项"
+  },
+  "batchState_invalid": {
+    "message": "无效地址"
+  },
+  "batchState_duplicate": {
+    "message": "重复链接"
+  },
+  "batchState_pending": {
+    "message": "等待桌面确认"
+  },
+  "batchState_created": {
+    "message": "已创建"
+  },
+  "batchState_failed": {
+    "message": "创建失败"
+  },
+  "batchState_busy": {
+    "message": "桌面端正忙"
+  },
+  "batchState_upgrade": {
+    "message": "请更新桌面端"
+  },
+  "batchState_large": {
+    "message": "请拆分为较小批次（最多 500 条）"
+  },
+  "batchState_unsupported": {
+    "message": "缺少媒体支持"
+  },
+  "batchState_unknown": {
+    "message": "结果未知，请核对任务"
+  },
   "batchSend": {
     "message": "发送所选到 Falcon"
   },

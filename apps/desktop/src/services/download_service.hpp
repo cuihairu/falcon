@@ -63,6 +63,9 @@ public:
     void stop();
 
     // ---- 命令（异步执行） ----
+    /// Result is delivered through tracked_add_finished, never task_add_failed.
+    [[nodiscard]] quint64 add_tracked_task(const QString& url,
+                                           const falcon::DownloadOptions& options);
     void add_task(const QString& url, const falcon::DownloadOptions& options,
                   bool start_immediately);
     void pause_task(falcon::TaskId id);
@@ -118,6 +121,8 @@ signals:
     void stats_refreshed(falcon::daemon::rpc::GlobalStats stats);
     /// 新建任务被后端拒绝
     void task_add_failed(const QString& url, const QString& reason);
+    void tracked_add_finished(quint64 ticket, bool created, quint64 task_id,
+                              const QString& reason, bool outcome_unknown);
     void task_purge_failed(const QString& reason);
     void trash_operation_failed(const QString& reason);
     /// 任务完成（从快照变化推断，进程内与 RPC 后端统一）
@@ -150,6 +155,7 @@ private:
     /// 回收站（trash_dir 非空才有实例）；变更类操作在 worker 线程执行
     std::unique_ptr<TrashStore> trash_store_;
     std::atomic<int> trash_retention_days_{7};
+    std::atomic<quint64> next_ticket_{1};
 
     std::thread worker_;
     std::mutex mutex_;

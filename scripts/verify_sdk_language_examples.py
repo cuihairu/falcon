@@ -97,8 +97,6 @@ PROTOCOL_OPTIONS = {
     "FALCON_ENABLE_QQDL": "qqdl",
     "FALCON_ENABLE_FLASHGET": "flashget",
     "FALCON_ENABLE_ED2K": "ed2k",
-    "FALCON_ENABLE_HLS": "hls",
-    "FALCON_ENABLE_DASH": "dash",
     "FALCON_ENABLE_SFTP": "sftp",
 }
 
@@ -109,6 +107,9 @@ def expected_protocols_from_cache(build_dir: Path) -> str:
         return MOBILE_PROTOCOLS
     text = cache.read_text(encoding="utf-8", errors="replace")
     enabled = []
+    # The single HLS plugin option registers both manifest handlers.
+    if re.search(r"^FALCON_ENABLE_HLS:BOOL=ON$", text, re.M):
+        enabled.extend(("hls", "dash"))
     for option, protocol in PROTOCOL_OPTIONS.items():
         if re.search(rf"^{option}:BOOL=ON$", text, re.M):
             enabled.append(protocol)
@@ -307,6 +308,14 @@ def check_install(install: Path, work_dir: Path, repo: Path,
 
 
 def self_test() -> int:
+    with tempfile.TemporaryDirectory(prefix="falcon-sdk022-options-") as tmp:
+        build = Path(tmp)
+        for hls, expected in (("ON", "dash,hls,http"), ("OFF", "http")):
+            (build / "CMakeCache.txt").write_text(
+                f"FALCON_ENABLE_HTTP:BOOL=ON\nFALCON_ENABLE_HLS:BOOL={hls}\n", encoding="utf-8")
+            if expected_protocols_from_cache(build) != expected:
+                print("SDK-022 HLS/DASH option mapping failed", file=sys.stderr)
+                return 1
     good_cmake = ("cmake_minimum_required(VERSION 3.15)\n"
                   "find_package(Falcon CONFIG REQUIRED)\n"
                   "add_executable(demo main.c)\n"

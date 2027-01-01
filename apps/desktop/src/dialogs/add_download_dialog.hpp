@@ -38,6 +38,8 @@ public:
     explicit AddDownloadDialog(const UrlInfo& url_info, QWidget* parent = nullptr);
     ~AddDownloadDialog() override = default;
 
+    static constexpr int BatchRequested = QDialog::Accepted + 1;
+    void enable_batch();
     void set_default_save_path(const QString& path);
     void set_default_connections(int count);
     /// 做种默认值预填（BT 任务的 seed-ratio/seed-time；min 分钟钳 0）
@@ -134,6 +136,7 @@ private:
     QLineEdit* user_agent_edit_;
     QLineEdit* referrer_edit_;
     QPlainTextEdit* cookies_edit_;
+    QPushButton* batch_button_ = nullptr;
     QPushButton* start_button_;
     QPushButton* cancel_button_;
     QToolButton* advanced_toggle_ = nullptr;

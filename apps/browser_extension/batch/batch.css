@@ -59,7 +59,21 @@ body {
 
 .toolbar input {
   flex: 1;
+  min-width: 0;
 }
+
+.toolbar { flex-wrap: wrap; }
+#group {
+  padding: 5px 7px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.linkResult { max-width: 36%; overflow-wrap: anywhere; color: var(--accent); }
+.linkItem:has(input:disabled) { cursor: default; }
+#sourceTab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .crawl-toolbar input[type="text"] {
   flex: 1;

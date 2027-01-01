@@ -8,6 +8,7 @@
 #pragma once
 
 #include <QObject>
+#include <QStringList>
 #include <QTcpServer>
 #include <QTcpSocket>
 
@@ -41,6 +42,8 @@ public:
     void stop();
     quint16 port() const { return port_; }
 
+    using BatchHandler = std::function<bool(const QStringList&)>;
+    void set_batch_handler(BatchHandler handler) { batch_handler_ = std::move(handler); }
     void set_tasks_provider(JsonProvider provider) { tasks_provider_ = std::move(provider); }
     void set_stats_provider(JsonProvider provider) { stats_provider_ = std::move(provider); }
 
@@ -62,6 +65,7 @@ private:
     enum class ParseResult {
         Ok,
         Incomplete,
+        TooLarge,
         Error
     };
 
@@ -74,6 +78,7 @@ private:
 
     QTcpServer server_;
     quint16 port_ = 0;
+    BatchHandler batch_handler_;
     JsonProvider tasks_provider_;
     JsonProvider stats_provider_;
 };

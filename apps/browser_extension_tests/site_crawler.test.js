@@ -135,6 +135,7 @@ function makeDomElement(tag) {
     disabled: false,
     placeholder: "",
     dataset: {},
+    setAttribute(key, value) { this[key] = value; },
     children: [],
     listeners: {},
     append(...nodes) {
@@ -160,7 +161,7 @@ test("SNIFF-007 批量页提供站点抓取入口并把结果并入列表", asyn
     "title", "sourceTab", "filter", "selectAll", "selectNone", "countInfo", "linkList",
     "statusText", "sendStatus", "send", "crawlScopeLabel", "crawlScope", "crawlDepthLabel",
     "crawlDepth", "crawlMaxLabel", "crawlMax", "crawlTypesLabel", "crawlTypes", "crawlStart",
-    "crawlCancel",
+    "crawlCancel", "group", "retry",
   ];
   const byId = {};
   for (const id of ids) byId[id] = makeDomElement("div");
@@ -177,7 +178,11 @@ test("SNIFF-007 批量页提供站点抓取入口并把结果并入列表", asyn
     scripting: { executeScript: async () => [{ result: [] }] },
     runtime: {
       getURL: (p) => p,
-      sendMessage: async () => ({ ok: true, sent: 1 }),
+      sendMessage: async (msg) => {
+        assert.equal(msg.urls.length, 1);
+        assert.equal(msg.urls[0], "https://site.example/clip.mp4");
+        return { ok: true, sent: 1, results: [{ index: 0, status: "created", id: "42" }] };
+      },
     },
   };
   const sandbox = {
@@ -185,6 +190,7 @@ test("SNIFF-007 批量页提供站点抓取入口并把结果并入列表", asyn
     api,
     browser: api,
     location: { search: "?tabId=1" },
+    Option: function(text, value) { this.textContent = text; this.value = value; },
     URLSearchParams,
     URL,
     AbortController,
@@ -205,7 +211,15 @@ test("SNIFF-007 批量页提供站点抓取入口并把结果并入列表", asyn
 
   assert.equal(byId.statusText.textContent, "crawlDone");
   assert.equal(byId.linkList.children.length, 1);
+  assert.equal(byId.send.disabled, true, "nothing selected yet");
+  byId.selectAll.fire("click");
   assert.equal(byId.send.disabled, false);
+  byId.send.fire("click");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(byId.sendStatus.textContent, "batchSent 1/1");
+  assert.equal(byId.linkList.children[0].children[2].textContent, "batchState_created #42");
+  byId.selectAll.fire("click");
+  assert.equal(byId.send.disabled, true, "created rows cannot be sent again");
   assert.equal(byId.crawlStart.disabled, false);
   assert.equal(byId.crawlCancel.disabled, true);
 });

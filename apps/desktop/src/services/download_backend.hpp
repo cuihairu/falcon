@@ -28,6 +28,8 @@ struct AddTaskResult {
     bool ok = false;
     TaskId id = 0;
     std::string error;
+    // A lost RPC response is not proof that a create operation failed.
+    bool outcome_unknown = false;
 };
 
 /// 下载后端接口。所有方法在 DownloadService 的 worker 线程调用，

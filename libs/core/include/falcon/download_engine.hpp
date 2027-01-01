@@ -10,6 +10,8 @@
 #include <falcon/types.hpp>
 
 #include <chrono>
+#include <cstddef>
+#include <optional>
 #include <functional>
 #include <memory>
 #include <set>
@@ -22,6 +24,18 @@ namespace falcon {
 class TaskManager;
 class ProtocolRegistry;
 class EventDispatcher;
+
+/// Per-input result for add_tasks_detailed. No URL or credentials are echoed.
+enum class BatchAddStatus {
+    Created, Duplicate, InvalidUrl, UnsupportedProtocol, CapabilityDenied, FileError, Failed,
+};
+
+struct BatchAddResult {
+    std::size_t index;  ///< zero-based input position
+    BatchAddStatus status;
+    std::optional<TaskId> task_id;  ///< only populated for Created
+    std::optional<std::size_t> duplicate_of;  ///< first matching input position
+};
 
 /// Main download engine class
 class DownloadEngine {
@@ -65,6 +79,13 @@ public:
     /// @param options Common download options
     /// @return List of task pointers
     [[nodiscard]] std::vector<DownloadTask::Ptr> add_tasks(
+        const std::vector<std::string>& urls,
+        const DownloadOptions& options = {});
+
+    /// One result per input in order. Identical non-empty URLs within this batch
+    /// refer to the first occurrence, even if it failed. No URL normalization.
+    /// Unlike add_tasks(), this API reports skipped entries and deduplicates.
+    [[nodiscard]] std::vector<BatchAddResult> add_tasks_detailed(
         const std::vector<std::string>& urls,
         const DownloadOptions& options = {});
 

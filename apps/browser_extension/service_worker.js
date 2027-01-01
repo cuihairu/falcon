@@ -195,13 +195,20 @@ async function daemonRpc(daemonUrl, secret, method, params = []) {
   });
   const data = await res.json();
   if (data && data.error) {
-    throw new Error(data.error.message || String(data.error.code));
+    const error = new Error(data.error.message || String(data.error.code));
+    error.rpcRejected = true;
+    throw error;
   }
   return data ? data.result : null;
 }
 
 /** 发送到 Falcon daemon（falcon.task.create），返回是否成功 */
 async function sendToDaemon(settings, payload) {
+  const gid = await createDaemonTask(settings, payload);
+  return typeof gid === "string" && gid.length > 0;
+}
+
+async function createDaemonTask(settings, payload) {
   const options = {};
   if (payload.filename) options.out = payload.filename;
   if (payload.referrer) options.referer = payload.referrer;
@@ -218,7 +225,85 @@ async function sendToDaemon(settings, payload) {
     [payload.url],
     options,
   ]);
-  return typeof gid === "string" && gid.length > 0;
+  return gid;
+}
+
+// DLX-002: keep the input order. A 202 only opens the desktop preview.
+// Missing replies are intentionally not eligible for automatic resubmission.
+async function sendBatch(settings, urls, referrer) {
+  const results = [];
+  const first = new Map();
+  const desktop = [];
+  let sent = 0;
+  let firstError = "";
+  for (const [index, url] of urls.entries()) {
+    const row = { index, status: "invalid" };
+    results.push(row);
+    let parsed;
+    try {
+      if (typeof url !== "string" || /[\r\n]/.test(url)) continue;
+      parsed = new URL(url);
+      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) continue;
+    } catch {
+      continue;
+    }
+    if (first.has(url)) {
+      Object.assign(row, { status: "duplicate", duplicateOf: first.get(url) });
+      continue;
+    }
+    first.set(url, index);
+    // Do not pass a source page's query parameters or credentials to a different origin.
+    let source = "";
+    try {
+      const from = new URL(referrer);
+      if (from.origin === parsed.origin && !from.username && !from.password)
+        source = from.origin + from.pathname;
+    } catch { /* no referrer */ }
+    let submitted = false;
+    try {
+      const prepared = await prepareStreamSubmission(settings, { url, referrer: source });
+      if (!prepared.ok) {
+        row.status = "unsupported";
+        firstError ||= prepared.error;
+        continue;
+      }
+      if (settings.sendTarget !== "daemon") {
+        desktop.push({ row, url });
+        continue;
+      }
+      submitted = true;
+      const id = await createDaemonTask(settings, prepared.payload);
+      if (typeof id !== "string" || !id) {
+        row.status = "unknown";
+        continue;
+      }
+      Object.assign(row, { status: "created", id });
+      sent++;
+    } catch (e) {
+      row.status = !submitted || e?.rpcRejected ? "failed" : "unknown";
+      firstError ||= String(e?.message || e);
+    }
+  }
+  if (desktop.length) {
+    let status = "unknown";
+    try {
+      const res = await fetch(settings.apiBaseUrl.replace(/\/+$/, "") + "/v1/add-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ urls: desktop.map((entry) => entry.url) }),
+        signal: rpcTimeoutSignal(3000),
+      });
+      if (res.status === 202 && (await res.json()).pending === true) {
+        status = "pending";
+        sent += desktop.length;
+      } else if (res.status === 409) status = "busy";
+      else if (res.status === 404) status = "upgrade";
+      else if (res.status === 413) status = "large";
+      else if (res.status === 400 || res.status === 503) status = "failed";
+    } catch { /* Could have reached the desktop before the connection was lost. */ }
+    for (const { row } of desktop) row.status = status;
+  }
+  return { ok: sent > 0, sent, error: firstError, results };
 }
 
 /** 查询目标 daemon 实际编译进来的媒体能力（不依赖 URL 约定） */
@@ -854,27 +939,11 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg?.type === "sendUrlsToFalcon" && Array.isArray(msg.urls)) {
       const settings = await getSettings();
-      let sent = 0;
-      let firstError = "";
-      for (const url of msg.urls) {
-        if (typeof url !== "string" || !url) continue;
-        try {
-          const prepared = await prepareStreamSubmission(settings, {
-            url,
-            referrer: msg.referrer || "",
-          });
-          if (!prepared.ok) {
-            if (!firstError) firstError = prepared.error;
-            continue;
-          }
-          if (await sendDownload(settings, prepared.payload)) {
-            sent++;
-          }
-        } catch (e) {
-          if (!firstError) firstError = String((e && e.message) || e);
-        }
+      if (msg.urls.length > 500) {
+        sendResponse({ ok: false, sent: 0, results: msg.urls.map((_, index) => ({ index, status: "large" })) });
+      } else {
+        sendResponse(await sendBatch(settings, msg.urls, msg.referrer));
       }
-      sendResponse({ ok: sent > 0, sent, error: firstError });
       return;
     }
     if (msg?.type === "getDaemonCapabilities") {

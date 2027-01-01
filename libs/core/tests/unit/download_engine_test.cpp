@@ -906,6 +906,58 @@ TEST(DownloadEngineTest, CreateDirectoryFailureThrows) {
 //     EXPECT_EQ(engine.get_all_tasks().size(), 0u);
 // }
 
+TEST(DownloadEngineTest, DetailedBatchReportsAllTenInputsInOrder) {
+    using Status = falcon::BatchAddStatus;
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<TestProtocolHandler>());
+    const std::vector<std::string> urls = {
+        "test://example.com/batch-a", "test://example.com/batch-b", "",
+        "test://example.com/batch-a", "test://example.com/batch-c",
+        "test://example.com/batch-d", "test://example.com/batch-e",
+        "test://example.com/batch-b", "test://example.com/batch-f",
+        "test://example.com/batch-g"};
+    const auto results = engine.add_tasks_detailed(urls, isolated_options());
+    ASSERT_EQ(results.size(), urls.size());
+    EXPECT_EQ(engine.get_all_tasks().size(), 7u);
+    for (std::size_t i = 0; i < urls.size(); ++i) {
+        const auto& r = results[i];
+        EXPECT_EQ(r.index, i);
+        if (i == 3 || i == 7) {
+            EXPECT_EQ(r.status, Status::Duplicate);
+            EXPECT_EQ(r.duplicate_of, i == 3 ? 0u : 1u);
+            EXPECT_FALSE(r.task_id);
+        } else if (i == 2) {
+            EXPECT_EQ(r.status, Status::InvalidUrl);
+            EXPECT_FALSE(r.task_id);
+        } else {
+            ASSERT_EQ(r.status, Status::Created);
+            ASSERT_TRUE(r.task_id);
+            const auto task = engine.get_task(*r.task_id);
+            ASSERT_NE(task, nullptr);
+            EXPECT_EQ(task->url(), urls[i]);
+            EXPECT_FALSE(r.duplicate_of);
+        }
+    }
+}
+
+TEST(DownloadEngineTest, DetailedBatchIsolatesFailuresAndDoesNotRetryDuplicates) {
+    using Status = falcon::BatchAddStatus;
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<TestProtocolHandler>());
+    EXPECT_TRUE(engine.add_tasks_detailed({}).empty());
+    const auto results = engine.add_tasks_detailed(
+        {"missing://example.org/file", "missing://example.org/file",
+         "test://example.org/collision", "test://example.com/collision",
+         "test://example.org/last"}, isolated_options());
+    ASSERT_EQ(results.size(), 5u);
+    EXPECT_EQ(results[0].status, Status::UnsupportedProtocol);
+    EXPECT_EQ(results[1].status, Status::Duplicate);
+    EXPECT_EQ(results[1].duplicate_of, 0u);
+    EXPECT_EQ(results[2].status, Status::Created);
+    EXPECT_EQ(results[3].status, Status::FileError);
+    EXPECT_EQ(results[4].status, Status::Created);
+}
+
 // 批次 Y：add_tasks 批量添加中单个 URL 抛异常（无 handler / 空 URL）
 // 只跳过该 URL，其余继续添加；返回列表仅含成功任务
 TEST(DownloadEngineTest, AddTasksSkipsFailedUrlAndContinues) {

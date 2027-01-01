@@ -10,6 +10,9 @@
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
+#include <QUrl>
+#include <QTimer>
 #include <QSettings>
 #include <QDateTime>
 
@@ -26,6 +29,8 @@ QByteArray status_text(int code)
     case 400: return "Bad Request";
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
+    case 409: return "Conflict";
+    case 503: return "Service Unavailable";
     case 413: return "Payload Too Large";
     case 500: return "Internal Server Error";
     default: return "OK";
@@ -85,19 +90,28 @@ void HttpIpcServer::on_new_connection()
 
 void HttpIpcServer::handle_socket(QTcpSocket* socket)
 {
-    QByteArray buffer = socket->property("falcon_http_buffer").toByteArray();
-    buffer += socket->readAll();
-    socket->setProperty("falcon_http_buffer", buffer);
-
-    if (buffer.size() > kMaxRequestBytes) {
-        write_text(socket, 413, "Request too large");
-        socket->disconnectFromHost();
+    if (socket->property("falcon_rejected").toBool()) {
+        socket->readAll();
         return;
     }
+    QByteArray buffer = socket->property("falcon_http_buffer").toByteArray();
+    buffer += socket->read(kMaxRequestBytes + 1 - buffer.size());
+    socket->setProperty("falcon_http_buffer", buffer);
 
     HttpRequest req;
     QByteArray error;
-    const ParseResult parse_result = parse_http_request(buffer, req, error);
+    const ParseResult parse_result = buffer.size() > kMaxRequestBytes
+        ? ParseResult::TooLarge : parse_http_request(buffer, req, error);
+    if (parse_result == ParseResult::TooLarge) {
+        // Closing with unread input on Windows can reset the connection before
+        // the peer consumes the 413. Drain pending bytes for one bounded grace period.
+        socket->setProperty("falcon_rejected", true);
+        socket->setProperty("falcon_http_buffer", QVariant{});
+        write_text(socket, 413, "Request too large", "Access-Control-Allow-Origin: *\r\n");
+        socket->readAll();
+        QTimer::singleShot(250, socket, [socket] { socket->disconnectFromHost(); });
+        return;
+    }
     if (parse_result == ParseResult::Incomplete) {
         return;
     }
@@ -131,7 +145,7 @@ void HttpIpcServer::handle_socket(QTcpSocket* socket)
         // 只读查询端点（浏览器扩展任务面板/连通性探测）：
         // /v1/health 无副作用，/v1/tasks 与 /v1/stats 走注入的快照提供者
         if (path == "/v1/health") {
-            write_json(socket, 200, R"({"ok":true,"name":"falcon-desktop","api":"v1"})", cors_headers);
+            write_json(socket, 200, R"({"ok":true,"name":"falcon-desktop","api":"v1","batchPreview":true})", cors_headers);
             socket->disconnectFromHost();
             return;
         }
@@ -164,7 +178,7 @@ void HttpIpcServer::handle_socket(QTcpSocket* socket)
         return;
     }
 
-    if (path != "/v1/add") {
+    if (path != "/v1/add" && path != "/v1/add-batch") {
         write_text(socket, 404, "Not found");
         socket->disconnectFromHost();
         return;
@@ -178,6 +192,33 @@ void HttpIpcServer::handle_socket(QTcpSocket* socket)
     }
 
     const QJsonObject obj = doc.object();
+    if (path == "/v1/add-batch") {
+        const auto links = obj.value("urls").toArray();
+        const auto content_type = header_value(req.headers, "content-type").split(';').first().trimmed();
+        const auto origin = header_value(req.headers, "origin");
+        bool valid = !links.isEmpty() && links.size() <= 500
+                     && content_type.toLower() == "application/json"
+                     && (origin.isEmpty() || origin.startsWith("chrome-extension://")
+                         || origin.startsWith("moz-extension://"));
+        QStringList urls;
+        for (const auto& value : links) {
+            if (!valid) break;
+            const auto text = value.toString().trimmed();
+            const QUrl parsed(text, QUrl::StrictMode);
+            valid = parsed.isValid() && !parsed.host().isEmpty() && parsed.userInfo().isEmpty()
+                    && (parsed.scheme() == "http" || parsed.scheme() == "https")
+                    && !text.contains('\n') && !text.contains('\r');
+            urls.append(text);
+        }
+        // Only pass the addresses to a confirmation window. No external options,
+        // credentials, output paths or unattended creation are accepted here.
+        if (!valid) write_json(socket, 400, R"({"ok":false,"error":"invalid batch"})", cors_headers);
+        else if (!batch_handler_) write_json(socket, 503, R"({"ok":false,"error":"not ready"})", cors_headers);
+        else if (!batch_handler_(urls)) write_json(socket, 409, R"({"ok":false,"error":"busy"})", cors_headers);
+        else write_json(socket, 202, R"({"ok":true,"pending":true})", cors_headers);
+        socket->disconnectFromHost();
+        return;
+    }
     const QString url = obj.value("url").toString().trimmed();
     if (url.isEmpty()) {
         write_text(socket, 400, "Missing url");
@@ -279,6 +320,7 @@ HttpIpcServer::ParseResult HttpIpcServer::parse_http_request(
         }
     }
 
+    if (content_len > kMaxRequestBytes - header_end - 4) return ParseResult::TooLarge;
     const QByteArray body = data.mid(header_end + 4);
     if (content_len > 0) {
         if (body.size() < content_len) {

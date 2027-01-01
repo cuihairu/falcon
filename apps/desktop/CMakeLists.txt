@@ -110,6 +110,7 @@ set(SOURCES
     src/pages/social_pages.cpp
     src/pages/share_records_page.cpp
     src/dialogs/add_download_dialog.cpp
+    src/dialogs/batch_download_dialog.cpp
     src/dialogs/device_picker_dialog.cpp
     src/dialogs/search_engine_dialog.cpp
     src/dialogs/flow_dialogs.cpp
@@ -293,6 +294,7 @@ set(HEADERS
     src/pages/device_pages.hpp
     src/pages/social_pages.hpp
     src/dialogs/add_download_dialog.hpp
+    src/dialogs/batch_download_dialog.hpp
     src/dialogs/search_engine_dialog.hpp
     src/dialogs/flow_dialogs.hpp
     src/dialogs/link_favorites_dialog.hpp

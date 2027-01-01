@@ -66,6 +66,7 @@ class ThemeManager;
 class SpeedFloatWidget;
 class ToastHost;
 class DownloadService;
+struct DownloadRequestDefaults;
 class ExtractionService;
 class AccountClient;
 class UpdateChecker;
@@ -213,6 +214,8 @@ private:
     void activate_global_search_result(const QString& action, const QString& value);
     /// Clipboard write that stays clear of the clipboard monitor's polled read
     void copy_text_to_clipboard(const QString& text);
+    DownloadRequestDefaults request_defaults() const;
+    void show_batch_download_dialog(const QStringList& urls, const QString& directory = {});
     void show_add_download_dialog(UrlInfo url_info, const IncomingDownloadRequest* request_context);
     /// 重新下载对话框（差异 42）：预填原文件名 + 原保存目录，确认后沿用
     /// 同一 redownload 路径（原目录 + 同名不覆盖），取消不建任务
@@ -354,6 +357,7 @@ private:
     static std::function<linux_tray_exit_policy::Choice(QWidget*)> exit_confirmation_hook_;
 
     // 下载服务（worker 线程 + 后端抽象）
+    bool batch_open_ = false;
     DownloadService* download_service_;
 
     // 解压作业服务（todo F-DL-EXTRACT；右键「解压到…」/ 完成时自动解压）

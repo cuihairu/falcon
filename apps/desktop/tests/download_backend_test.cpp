@@ -38,10 +38,6 @@ namespace {
 using namespace falcon::desktop;
 using json = nlohmann::json;
 
-std::string test_output_directory() {
-    return std::filesystem::temp_directory_path().string();
-}
-
 constexpr char kMultiSourceTestBody[] = "in-process-multi-source-options";
 
 std::string multi_source_test_digest() {
@@ -292,6 +288,11 @@ public:
 
 class DownloadBackendTest : public ::testing::Test {
 protected:
+    // Parallel CTest workers use identical leaf names. Each engine owns
+    // its target directory until all protocol sessions have shut down.
+    falcon::testscripts::TempDir output_;
+    std::string test_output_directory() const { return output_.string(); }
+
     void SetUp() override {
         engine_.register_handler(std::make_unique<BlockingHandler>());
         engine_.register_handler(std::make_unique<SeedingHandler>());

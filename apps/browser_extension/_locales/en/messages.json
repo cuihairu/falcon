@@ -227,6 +227,51 @@
   "batchClear": {
     "message": "None"
   },
+  "batchSending": {
+    "message": "Submitting…"
+  },
+  "batchOther": {
+    "message": "Other"
+  },
+  "batchAllTypes": {
+    "message": "All file types"
+  },
+  "batchTarget": {
+    "message": "Expected in the default folder"
+  },
+  "batchRetry": {
+    "message": "Retry failed"
+  },
+  "batchState_invalid": {
+    "message": "Invalid address"
+  },
+  "batchState_duplicate": {
+    "message": "Duplicate link"
+  },
+  "batchState_pending": {
+    "message": "Awaiting desktop confirmation"
+  },
+  "batchState_created": {
+    "message": "Created"
+  },
+  "batchState_failed": {
+    "message": "Rejected"
+  },
+  "batchState_busy": {
+    "message": "Desktop is busy"
+  },
+  "batchState_upgrade": {
+    "message": "Update the desktop app"
+  },
+  "batchState_large": {
+    "message": "Split into smaller batches (500 links max)"
+  },
+  "batchState_unsupported": {
+    "message": "Media support unavailable"
+  },
+  "batchState_unknown": {
+    "message": "No receipt. Check your tasks first."
+  },
   "batchSend": {
     "message": "Send selected to Falcon"
   },

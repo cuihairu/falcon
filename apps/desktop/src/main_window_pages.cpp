@@ -752,6 +752,8 @@ void MainWindow::create_pages()
     // ui-next 屏6：我的资源（内置资源管理器）——与「已完成」同批文件的资源视角
     my_library_page_ = new proto::MyLibraryPage(this);
     content_stack_->addWidget(my_library_page_);
+    connect(settings_page_, &SettingsPage::media_settings_requested,
+            my_library_page_, &proto::MyLibraryPage::show_media_settings);
     connect(my_library_page_, &proto::MyLibraryPage::play_requested,
             this, &MainWindow::play_media_file);
     connect(top_bar_, &TopBar::libraryClicked, this, [this] {

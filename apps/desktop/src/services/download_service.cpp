@@ -124,6 +124,35 @@ void DownloadService::add_task(const QString& url,
     });
 }
 
+quint64 DownloadService::add_tracked_task(const QString& url,
+                                           const falcon::DownloadOptions& options)
+{
+    const auto ticket = next_ticket_++;
+    enqueue([this, ticket, url, options]() {
+        AddTaskResult result;
+        try {
+            result = backend_->add_task(url.toStdString(), options, true);
+        } catch (...) {
+            result.outcome_unknown = true;
+        }
+        // Do not expose backend exception text containing private URLs or credentials.
+        QString reason;
+        if (result.outcome_unknown) {
+            reason = tr("结果未知，请先核对任务列表");
+        } else if (!result.ok) {
+            reason = tr("创建失败，请检查保存路径和协议支持");
+            if (result.error.find("exist") != std::string::npos
+                || result.error.find("reserved") != std::string::npos) {
+                reason = tr("文件已存在或路径被占用");
+            } else if (result.error.find("Unsupported protocol") != std::string::npos) {
+                reason = tr("不支持的下载协议");
+            }
+        }
+        emit tracked_add_finished(ticket, result.ok, result.id, reason, result.outcome_unknown);
+    });
+    return ticket;
+}
+
 void DownloadService::pause_task(falcon::TaskId id)
 {
     enqueue([this, id]() { (void)backend_->pause_task(id); });

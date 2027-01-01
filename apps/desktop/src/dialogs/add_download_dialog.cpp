@@ -61,6 +61,11 @@ AddDownloadDialog::AddDownloadDialog(const UrlInfo& url_info, QWidget* parent)
     }
 }
 
+void AddDownloadDialog::enable_batch()
+{
+    batch_button_->show();
+}
+
 void AddDownloadDialog::set_default_save_path(const QString& path)
 {
     if (save_path_edit_ && !path.trimmed().isEmpty()) {
@@ -302,7 +307,15 @@ QWidget* AddDownloadDialog::create_page_hero()
 
     auto* title = new QLabel(tr("新建下载"), hero);
     title->setObjectName("pageTitle");
-    layout->addWidget(title);
+    auto* row = new QHBoxLayout;
+    row->addWidget(title, 1);
+    batch_button_ = new QPushButton(tr("批量添加"), hero);
+    batch_button_->setObjectName("batchAddButton");
+    batch_button_->setAutoDefault(false);
+    batch_button_->hide();
+    row->addWidget(batch_button_);
+    connect(batch_button_, &QPushButton::clicked, this, [this] { done(BatchRequested); });
+    layout->addLayout(row);
 
     auto* desc = new QLabel(tr("粘贴下载地址或磁力链接，确认保存位置。"), hero);
     desc->setObjectName("cardInfoLabel");

@@ -30,6 +30,8 @@
 #include "pages/device_pages.hpp"
 #include "pages/social_pages.hpp"
 #include "dialogs/add_download_dialog.hpp"
+#include "dialogs/batch_download_dialog.hpp"
+#include <QScopedValueRollback>
 #include "dialogs/device_picker_dialog.hpp"
 #include "services/device_transfer_types.hpp"
 #include "dialogs/flow_dialogs.hpp"
@@ -563,6 +565,7 @@ void MainWindow::ensure_download_service()
             this, &MainWindow::on_tasks_refreshed);
     // 我的资源页消费同一份快照（内部筛 Completed）
     if (my_library_page_) {
+        my_library_page_->set_local_downloads(!active_daemon_config_.has_value());
         connect(download_service_, &DownloadService::tasks_refreshed,
                 my_library_page_, &proto::MyLibraryPage::update_tasks);
     }
@@ -641,6 +644,7 @@ void MainWindow::show_add_download_dialog(UrlInfo url_info, const IncomingDownlo
     }
 
     AddDownloadDialog dialog(url_info, this);
+    if (!request_context && !batch_open_) dialog.enable_batch();
     if (settings_page_) {
         dialog.set_default_save_path(settings_page_->get_default_download_dir());
         dialog.set_default_connections(settings_page_->get_default_connections());
@@ -662,6 +666,10 @@ void MainWindow::show_add_download_dialog(UrlInfo url_info, const IncomingDownlo
     dialog.activateWindow();
 
     const int exec_result = dialog.exec();
+    if (exec_result == AddDownloadDialog::BatchRequested) {
+        show_batch_download_dialog({dialog.get_url()}, dialog.get_save_path());
+        return;
+    }
     if (exec_result != QDialog::Accepted) {
         return;
     }
@@ -1185,7 +1193,13 @@ bool MainWindow::add_download_task(const QString& url, bool start_immediately,
                                    const QString& output_directory, bool auto_rename)
 {
     ensure_download_service();
+    DownloadRequestService::submit(*download_service_, url, start_immediately,
+                                   request_defaults(), output_directory, auto_rename);
+    return true;
+}
 
+DownloadRequestDefaults MainWindow::request_defaults() const
+{
     DownloadRequestDefaults defaults;
     if (settings_page_) {
         defaults.max_connections = static_cast<std::size_t>(settings_page_->get_default_connections());
@@ -1198,9 +1212,20 @@ bool MainWindow::add_download_task(const QString& url, bool start_immediately,
         defaults.max_retries =
             static_cast<std::size_t>(settings_page_->get_retry_count());
     }
-    DownloadRequestService::submit(*download_service_, url, start_immediately,
-                                   defaults, output_directory, auto_rename);
-    return true;
+    return defaults;
+}
+
+void MainWindow::show_batch_download_dialog(const QStringList& urls, const QString& directory)
+{
+    if (batch_open_) return;
+    QScopedValueRollback<bool> guard(batch_open_, true);
+    ensure_download_service();
+    BatchDownloadDialog dialog(download_service_,
+        DownloadRequestService::build_options(request_defaults(), directory), urls, this);
+    dialog.show();
+    dialog.raise();
+    dialog.activateWindow();
+    dialog.exec();
 }
 
 } // namespace falcon::desktop

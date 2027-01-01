@@ -141,7 +141,7 @@ function createHarness(opts = {}) {
       body = undefined;
     }
     calls.push({ url, init, body });
-    return opts.fetchImpl ? opts.fetchImpl(url, init) : defaultFetch();
+    return opts.fetchImpl ? opts.fetchImpl(url, init, body) : defaultFetch();
   };
 
   const sandbox = {
@@ -398,4 +398,74 @@ test("DLC-005 批量接管只统计成功的原生创建，失败项计入错误
     h.calls.every((c) => !String(c.body.method).startsWith("aria2.")),
     "所有请求均使用原生方法",
   );
+});
+
+async function batchMessage(h, urls) {
+  let response;
+  h.listeners.onMessage(
+    { type: "sendUrlsToFalcon", urls, referrer: "https://a.example/page?secret=private" },
+    {}, (value) => { response = value; });
+  await flush();
+  return response;
+}
+
+test("DLX-002 desktop submits once, waits for user confirmation and never forwards secrets", async () => {
+  const h = createHarness({
+    stored: { sendTarget: "desktop" },
+    fetchImpl: async () => ({ status: 202, json: async () => ({ ok: true, pending: true }) }),
+  });
+  const response = await batchMessage(h, ["https://a.example/a", "https://a.example/a",
+    "file:///a", "https://name:pass@a.example/b", "https://b.example/b"]);
+  assert.equal(h.calls.length, 1);
+  assert.match(h.calls[0].url, /\/v1\/add-batch$/);
+  assert.deepEqual(h.calls[0].body, { urls: ["https://a.example/a", "https://b.example/b"] });
+  assert.equal(response.sent, 2);
+  assert.deepEqual(Array.from(response.results, row => row.status),
+    ["pending", "duplicate", "invalid", "invalid", "pending"]);
+});
+
+test("DLX-002 daemon returns ordered per-item receipts without replaying duplicates", async () => {
+  const h = createHarness({
+    stored: { sendTarget: "daemon", daemonUrl: "http://x" },
+    fetchImpl: async (_url, _init, body) => ({
+      ok: true, json: async () => ({ result: "gid-" + body.params[0][0].split("/").pop() })
+    }),
+  });
+  const urls = ["a","b","a","c","d","e","b","f","g"].map(s => "https://a.example/" + s);
+  urls.splice(4, 0, "invalid");
+  const response = await batchMessage(h, urls);
+  assert.equal(response.sent, 7);
+  assert.equal(h.calls.length, 7);
+  assert.equal(response.results.length, 10);
+  response.results.forEach((row, index) => assert.equal(row.index, index));
+  assert.equal(response.results[2].duplicateOf, 0);
+  assert.equal(response.results[4].status, "invalid");
+  assert.equal(response.results[7].duplicateOf, 1);
+  assert.equal(response.results[9].id, "gid-g");
+  assert.ok(h.calls.every(c => c.body.params[1].referer === "https://a.example/page"));
+});
+
+test("DLX-002 distinguishes an explicit rejection from a lost receipt", async () => {
+  const h = createHarness({
+    stored: { sendTarget: "daemon", daemonUrl: "http://x" },
+    fetchImpl: async (_url, _init, body) => {
+      if (body.params[0][0].endsWith("first")) throw new Error("lost reply");
+      return { ok: true, json: async () => ({ error: { code: -1, message: "not available" } }) };
+    },
+  });
+  const response = await batchMessage(h, ["https://b.example/first", "https://b.example/second"]);
+  assert.equal(response.ok, false);
+  assert.equal(response.results[0].status, "unknown");
+  assert.equal(response.results[1].status, "failed");
+  assert.ok(h.calls.every(c => !("referer" in c.body.params[1])));
+});
+
+test("DLX-002 never falls back to multiple single-item popups on a busy or old desktop", async () => {
+  for (const [status, expected] of [[409, "busy"], [404, "upgrade"], [413, "large"], [500, "unknown"]]) {
+    const h = createHarness({stored: {sendTarget:"desktop"}, fetchImpl:async () => ({status})});
+    const response = await batchMessage(h, ["https://a.example/a", "https://a.example/b"]);
+    assert.equal(h.calls.length, 1);
+    assert.equal(response.sent, 0);
+    assert.ok(response.results.every(row => row.status === expected));
+  }
 });
