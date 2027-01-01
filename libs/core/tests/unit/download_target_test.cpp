@@ -11,17 +11,32 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
+
+#ifdef _WIN32
+#include <process.h>
+#define FALCON_MOB004_TEST_PID _getpid()
+#else
+#include <unistd.h>
+#define FALCON_MOB004_TEST_PID getpid()
+#endif
 
 namespace falcon {
 namespace {
 
 struct TempRoot {
     std::filesystem::path path;
+    // CTest runs each gtest_discover_tests entry in its own process. Include
+    // the process id so parallel processes cannot share and delete the same
+    // staging directory.
     explicit TempRoot(const std::string& name)
         : path(std::filesystem::temp_directory_path() /
                ("mob004-" + name + "-" +
+                std::to_string(static_cast<unsigned long long>(
+                    FALCON_MOB004_TEST_PID)) +
+                "-" +
                 std::to_string(std::chrono::steady_clock::now()
                                    .time_since_epoch()
                                    .count()) +
@@ -252,15 +267,41 @@ TEST(DownloadTargetTest, InsufficientSpaceIsReportedWithoutPublishing) {
 
     auto creation = make_download_target_sink(target, authority, tmp.path / "private");
     ASSERT_NE(creation.sink, nullptr);
-    const auto available = std::filesystem::space(tmp.path / "private").available;
+    // Use a size larger than any possible free space instead of sampling
+    // filesystem::space() first: free space can grow between the test sample
+    // and the sink's own check, which would let the write proceed with a
+    // 1-byte source buffer and crash on macOS CI.
+    constexpr auto kImpossibleSize = std::numeric_limits<std::size_t>::max();
     try {
-        creation.sink->write_at(0, "x", static_cast<std::size_t>(available + 1));
+        creation.sink->write_at(0, "x", kImpossibleSize);
         FAIL() << "expected insufficient_space";
     } catch (const std::runtime_error& error) {
         EXPECT_NE(std::string(error.what()).find("insufficient_space"),
                   std::string::npos);
     }
     EXPECT_FALSE(creation.sink->publish().ok);
+    EXPECT_EQ(authority->publish_calls, 0);
+    EXPECT_EQ(creation.sink->written_bytes(), 0u);
+}
+
+TEST(DownloadTargetTest, InsufficientSpaceDoesNotReadCallerBuffer) {
+    TempRoot tmp("null-buffer");
+    auto authority = std::make_shared<MockHostAuthority>();
+    DownloadTarget target;
+    target.kind = DownloadTargetKind::AuthorizedUri;
+    target.uri = "content://example/null-buffer";
+    target.authorization_token = "uri-token";
+
+    auto creation = make_download_target_sink(target, authority, tmp.path / "private");
+    ASSERT_NE(creation.sink, nullptr);
+    try {
+        creation.sink->write_at(0, nullptr,
+                                std::numeric_limits<std::size_t>::max());
+        FAIL() << "expected insufficient_space";
+    } catch (const std::runtime_error& error) {
+        EXPECT_NE(std::string(error.what()).find("insufficient_space"),
+                  std::string::npos);
+    }
     EXPECT_EQ(authority->publish_calls, 0);
     EXPECT_EQ(creation.sink->written_bytes(), 0u);
 }
