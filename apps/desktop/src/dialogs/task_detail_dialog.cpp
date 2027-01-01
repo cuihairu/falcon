@@ -178,24 +178,25 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     , snapshot_(snapshot)
     , extraction_(extraction)
 {
-    setWindowTitle(tr("文件详情"));
-    resize(560, 420);
+    const QString name = QFileInfo(QString::fromStdString(snapshot.output_path)).fileName();
+    setWindowTitle(name.isEmpty() ? tr("文件详情") : name);
+    resize(560, 360);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(22, 20, 22, 20);
     layout->setSpacing(12);
 
-    auto* title = new QLabel(tr("文件详情"), this);
+    auto* title = new QLabel(windowTitle(), this);
+    title->setTextFormat(Qt::PlainText);
+    title->setWordWrap(true);
     title->setObjectName("heroTitle");
     layout->addWidget(title);
 
-    // 副标题带任务语境（原型屏21「name · 下载中 · 2.7 MB/s · 剩余 00:02:02」）：
+    // The file name is already the title, so the subtitle shows live status only.
     // 状态恒显；速度/剩余只在下载中且有读数时追加（暂停/完成的秒速与
     // 估算都是噪音，与表格速度列三态同口径）。时长沿用全局 fmt:: 中文
     // 紧凑格式（表格列一致），不复刻原型 HH:MM:SS。
-    const QString name = QFileInfo(QString::fromStdString(snapshot.output_path)).fileName();
-    QString sub_text = name + QStringLiteral(" · ")
-        + semantic::status_display_text(snapshot.status);
+    QString sub_text = semantic::status_display_text(snapshot.status);
     if (snapshot.status == falcon::TaskStatus::Downloading && snapshot.speed > 0) {
         sub_text += QStringLiteral(" · ") + fmt::speed(snapshot.speed);
         if (const QString remaining = fmt::remaining_time(snapshot);
@@ -207,6 +208,21 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     sub->setObjectName("heroDescription");
     sub->setWordWrap(true);
     layout->addWidget(sub);
+
+    // Unknown totals have no reliable percentage, including paused tasks.
+    int percent = 0;
+    if (snapshot.total_bytes > 0) {
+        const double ratio = static_cast<double>(snapshot.downloaded_bytes)
+                             / static_cast<double>(snapshot.total_bytes);
+        percent = qRound(qBound(0.0, ratio, 1.0) * 100.0);
+        auto* progress = new QProgressBar(this);
+        progress->setObjectName("taskDetailProgress");
+        progress->setAccessibleName(tr("下载进度"));
+        progress->setTextVisible(false);
+        progress->setFixedHeight(8);
+        progress->setValue(percent);
+        layout->addWidget(progress);
+    }
 
     auto* grid = new QGridLayout();
     grid->setSpacing(14);
@@ -224,9 +240,6 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
                                   ? fmt::bytes(snapshot.downloaded_bytes)
                                   : QStringLiteral("—");
     if (snapshot.total_bytes > 0) {
-        const int percent = static_cast<int>(
-            (snapshot.downloaded_bytes * 100 + snapshot.total_bytes / 2)
-            / snapshot.total_bytes);
         downloaded_text += tr("（%1%）").arg(percent);
     }
     add_cell(0, 1, tr("已下载"), downloaded_text);
@@ -249,9 +262,7 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     // 未接入时不建，详情页零变化
     build_archive_section(QString::fromStdString(snapshot.output_path));
 
-    // 底部主次（原型屏21）：「完成」是主按钮；「添加到云盘」次动作取
-    // 朴素样式。原型里更左的「返回」是 demo 页面导航，产品语义由窗口
-    // 关闭承担，不复刻。
+    layout->addStretch(1);
     auto* cloud = new QPushButton(tr("添加到云盘"), this);
     cloud->setObjectName(QStringLiteral("taskDetailCloudButton"));
     const bool cloud_ready = (snapshot.status == falcon::TaskStatus::Completed);
@@ -267,7 +278,7 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
         }
         emit add_to_cloud_requested(QString::fromStdString(snapshot_.output_path));
     });
-    auto* close = new QPushButton(tr("完成"), this);
+    auto* close = new QPushButton(tr("关闭"), this);
     close->setObjectName("primaryButton");
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
     layout->addWidget(dialog_footer(this, QList<QPushButton*>() << cloud << close));

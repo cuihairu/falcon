@@ -6,6 +6,13 @@
 #include "my_library_page.hpp"
 
 #include "services/completed_file_policy.hpp"
+#include "services/media_catalog.hpp"
+#include "dialogs/media_settings_dialog.hpp"
+#include "pages/cinema_page.hpp"
+
+#include <QCheckBox>
+#include <QSignalBlocker>
+#include <QStackedLayout>
 #include "utils/format_utils.hpp"
 #include "utils/elevation.hpp"
 #include "utils/icon_utils.hpp"
@@ -30,21 +37,8 @@ namespace falcon::desktop::proto {
 
 namespace {
 
-/// 星标与「我的收藏」同源（library_page 的 favorites/paths 键）
-constexpr const char* kFavoritePathsKey = "favorites/paths";
-
-QStringList favorite_paths()
-{
-    return QSettings().value(QLatin1String(kFavoritePathsKey)).toStringList();
-}
-
-void set_favorite(const QString& path, bool on)
-{
-    auto list = favorite_paths();
-    if (on && !list.contains(path)) list.append(path);
-    if (!on) list.removeAll(path);
-    QSettings().setValue(QLatin1String(kFavoritePathsKey), list);
-}
+using media::favorite_paths;
+using media::set_favorite;
 
 QString source_host(const std::string& url)
 {
@@ -91,18 +85,53 @@ QString library_category_name(LibraryCategory category)
     }
 }
 
-MyLibraryPage::MyLibraryPage(QWidget* parent)
-    : QWidget(parent)
+MyLibraryPage::MyLibraryPage(QWidget* parent, const QString& storage)
+    : QWidget(parent), catalog_(new media::Catalog(this, storage))
 {
     setProperty("route", "my-library");
-    auto* root = new QVBoxLayout(this);
+    views_ = new QStackedLayout(this);
+    views_->setContentsMargins(0, 0, 0, 0);
+    auto* files = new QWidget(this);
+    views_->addWidget(files);
+    auto* root = new QVBoxLayout(files);
     root->setContentsMargins(24, 22, 24, 24);
     root->setSpacing(14);
     auto* header = ui::page_header(tr("我的资源"), this);
     // UIP-076: search lives on the header's right side, no refresh button,
     // and the categories are soft pill buttons carrying their counts.
     query_ = ui::search_field(tr("搜索资源"), this);
-    query_->setFixedWidth(240);
+    query_->setMinimumWidth(104);
+    query_->setMaximumWidth(240);
+    auto* wall = ui::button(tr("片库海报墙"), this, "primaryButton");
+    wall->setProperty("btnSm", true);
+    header->addWidget(wall);
+    connect(wall, &QPushButton::clicked, this, [this] {
+        if (!cinema_) {
+            cinema_ = new CinemaPage(catalog_, this);
+            views_->addWidget(cinema_);
+            connect(cinema_, &CinemaPage::play_requested, this, &MyLibraryPage::play_requested);
+            connect(cinema_, &CinemaPage::back_requested, this, [this] {
+                views_->setCurrentIndex(0);
+                rebuild();
+            });
+        }
+        views_->setCurrentWidget(cinema_);
+    });
+    auto* local = new QCheckBox(tr("读取本地 NFO"), this);
+    local_nfo_ = local;
+    local->setObjectName("libraryReadNfo");
+    local->setToolTip(tr("仅在片库查看同名 NFO 中的影片资料，不查询在线服务"));
+    local->setChecked(catalog_->local());
+    local->hide();
+    header->addWidget(local);
+    connect(local, &QCheckBox::toggled, catalog_, &media::Catalog::set_local);
+    connect(catalog_, &media::Catalog::settings_changed, this, [this] {
+        const QSignalBlocker guard(local_nfo_);
+        local_nfo_->setChecked(catalog_->local());
+    });
+    connect(catalog_, &media::Catalog::changed, this, [this] {
+        if (category_ == static_cast<int>(LibraryCategory::Video)) rebuild();
+    });
     header->addWidget(query_);
     root->addLayout(header);
 
@@ -110,7 +139,7 @@ MyLibraryPage::MyLibraryPage(QWidget* parent)
     bar->setObjectName(QStringLiteral("libraryCategoryBar"));
     auto* bar_layout = new QHBoxLayout(bar);
     bar_layout->setContentsMargins(0, 1, 0, 0);
-    bar_layout->setSpacing(4);
+    bar_layout->setSpacing(6);
     tabs_ = new QButtonGroup(this);
     for (int i = 0; i <= static_cast<int>(LibraryCategory::DiskImage); ++i) {
         auto* button = new QPushButton(bar);
@@ -123,8 +152,11 @@ MyLibraryPage::MyLibraryPage(QWidget* parent)
     tabs_->button(0)->setChecked(true);
     bar_layout->addStretch(1);
     root->addWidget(bar);
-    connect(tabs_, &QButtonGroup::idClicked, this, [this](int id) {
+    connect(tabs_, &QButtonGroup::idClicked, this, [this, local](int id) {
         category_ = id;
+        const bool video = id == static_cast<int>(LibraryCategory::Video);
+        local->setVisible(video && local_downloads_);
+        if (video) catalog_->activate();
         rebuild();
     });
     connect(query_, &QLineEdit::textChanged, this, [this](const QString&) { rebuild(); });
@@ -181,26 +213,53 @@ void MyLibraryPage::changeEvent(QEvent* event)
     if (empty_icon_ && event->type() == QEvent::StyleChange) refresh_empty_icon();
 }
 
+void MyLibraryPage::set_local_downloads(bool enabled)
+{
+    if (enabled == local_downloads_) return;
+    local_downloads_ = enabled;
+    local_nfo_->setVisible(enabled && category_ == static_cast<int>(LibraryCategory::Video));
+    update_tasks({});
+}
+
+void MyLibraryPage::show_media_settings()
+{
+    MediaSettingsDialog dialog(catalog_, this);
+    dialog.exec();
+}
+
+bool MyLibraryPage::matches(const QString& path, const QString& term) const
+{
+    if (term.isEmpty() || QFileInfo(path).fileName().contains(term, Qt::CaseInsensitive)) return true;
+    if (!local_downloads_ || category_ != static_cast<int>(LibraryCategory::Video)) return false;
+    const auto* entry = catalog_->find(path);
+    return entry && entry->matches(term);
+}
+
 void MyLibraryPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks)
 {
     std::vector<falcon::daemon::rpc::TaskSnapshot> next;
     next.reserve(tasks.size());
+    QStringList videos;
     for (const auto& task : tasks) {
         if (task.status == falcon::TaskStatus::Completed && !task.output_path.empty()) {
             next.push_back(task);
+            if (local_downloads_) {
+                const auto path = QString::fromStdString(task.output_path);
+                if (library_category_for_path(path) == LibraryCategory::Video) videos.append(path);
+            }
         }
     }
 
+    catalog_->set_completed(std::move(videos));
     // UIP-075: compute lightweight fingerprint of visible rows + favorites version on poll; if identical only sync data and skip rebuild,
     // avoid rebuilding row widgets every 500ms causing hover/focus loss and dropped clicks between mousePress and Release.
     const QString term = query_ ? query_->text().trimmed() : QString();
     QStringList sig;
     for (const auto& task : next) {
         const QString path = QString::fromStdString(task.output_path);
-        const QFileInfo info(path);
         const auto category = library_category_for_path(path);
         if (category_ != 0 && static_cast<int>(category) != category_) continue;
-        if (!term.isEmpty() && !info.fileName().contains(term, Qt::CaseInsensitive)) continue;
+        if (!matches(path, term)) continue;
         sig << QStringLiteral("%1|%2|%3|%4|%5")
                    .arg(qulonglong(task.id))
                    .arg(QString::fromStdString(task.output_path))
@@ -224,15 +283,14 @@ void MyLibraryPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnap
     rebuild();
 }
 
-QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
+QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task,
+                                 const std::vector<std::string>& all_paths,
+                                 const QStringList& favorites)
 {
     const QString path = QString::fromStdString(task.output_path);
     const QFileInfo info(path);
     const QString suffix = info.suffix().toLower();
     const auto category = library_category_for_path(path);
-    std::vector<std::string> all_paths;
-    all_paths.reserve(completed_.size());
-    for (const auto& item : completed_) all_paths.push_back(item.output_path);
     const QString shown_name = QString::fromStdString(
         completed_file_policy::display_name(task.output_path, all_paths));
 
@@ -240,9 +298,10 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
     row->setObjectName("libraryRow");
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(14, 10, 14, 10);
-    layout->setSpacing(12);
+    layout->setSpacing(6);
 
     layout->addWidget(ui::file_mark(suffix, row, 36));
+    layout->addSpacing(6);
 
     auto* text = new QVBoxLayout;
     text->setSpacing(2);
@@ -250,6 +309,15 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
     name->setObjectName("sectionTitle");
     name->setToolTip(path);  // 完整路径可查阅
     text->addWidget(name);
+    if (local_downloads_ && category_ == static_cast<int>(LibraryCategory::Video)) {
+        const auto* entry = catalog_->find(path);
+        if (entry && entry->identified) {
+            auto title = entry->title();
+            if (!entry->caption().isEmpty()) title += " · " + entry->caption();
+            name->set_value(title + QStringLiteral("  ·  ") + shown_name);
+            name->setToolTip(path);
+        }
+    }
     QString meta = fmt::bytes(task.total_bytes) + QStringLiteral(" · ")
         + library_category_name(category) + QStringLiteral(" · ") + source_host(task.url);
     if (task.seeding_active || task.upload_active) {
@@ -281,15 +349,14 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
     });
     layout->addWidget(locate);
 
-    auto* copy_path = ui::button(tr("复制路径"), row, "libraryGhostAction");
-    copy_path->setObjectName(QStringLiteral("copyLibraryPathButton"));
+    auto* copy_path = ui::button(tr("复制路径"), row, "copyLibraryPathButton");
     copy_path->setToolTip(path);
     connect(copy_path, &QPushButton::clicked, this, [path] {
         if (auto* clipboard = QApplication::clipboard()) clipboard->setText(path);
     });
     layout->addWidget(copy_path);
 
-    const bool favorited = favorite_paths().contains(path);
+    const bool favorited = favorites.contains(path);
     auto* star = ui::button(favorited ? tr("★") : tr("☆"), row, "libraryStarButton");
     star->setProperty("favorited", favorited);
     star->setToolTip(favorited ? tr("取消收藏") : tr("收藏"));
@@ -333,13 +400,15 @@ void MyLibraryPage::rebuild()
     ui::clear_layout(list_);
     const QString term = query_ ? query_->text().trimmed() : QString();
     const auto favorites = favorite_paths();
+    std::vector<std::string> all_paths;
+    all_paths.reserve(completed_.size());
+    for (const auto& item : completed_) all_paths.push_back(item.output_path);
     std::vector<falcon::daemon::rpc::TaskSnapshot> rows;
     for (const auto& task : completed_) {
         const QString path = QString::fromStdString(task.output_path);
-        const QFileInfo info(path);
         const auto category = library_category_for_path(path);
         if (category_ != 0 && static_cast<int>(category) != category_) continue;
-        if (!term.isEmpty() && !info.fileName().contains(term, Qt::CaseInsensitive)) continue;
+        if (!matches(path, term)) continue;
         rows.push_back(task);
     }
     // 已完成按完成时间倒序（同秒按任务 ID 稳定回退），并保留做种状态展示
@@ -368,7 +437,7 @@ void MyLibraryPage::rebuild()
                 divider->setFixedHeight(1);
                 card_layout->addWidget(divider);
             }
-            card_layout->addWidget(make_row(rows[i]));
+            card_layout->addWidget(make_row(rows[i], all_paths, favorites));
         }
         list_->addWidget(card);
     } else {

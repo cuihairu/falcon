@@ -5,7 +5,8 @@
  * 对应 ui-next 屏6「我的资源」：片库 / 软件库 / 音乐 / 资料 / 图片
  * 类目标签筛选 + 搜索；片库/音乐行带「播放」按钮（复用设置页「播放」组
  * 的播放器选择），星标写入 favorites/paths 与「我的收藏」同源。
- * 与 LibraryPage（社交公开目录）无关——本页只读下载引擎的完成记录。
+ * Unrelated to LibraryPage (social public catalog): this file view reads completed
+ * records while the cinema library uses its own independent index.
  *
  * @author Falcon Team
  * @date 2026-12-23
@@ -22,11 +23,17 @@
 #include <vector>
 
 class QLineEdit;
+class QCheckBox;
 class QLabel;
 class QScrollArea;
 class QVBoxLayout;
+class QStackedLayout;
+
+namespace falcon::desktop::media { class Catalog; }
 
 namespace falcon::desktop::proto {
+
+class CinemaPage;
 
 /// 资源分类（与 ui-next 类目标签一致；索引即筛选 id）
 enum class LibraryCategory {
@@ -43,7 +50,10 @@ class MyLibraryPage final : public QWidget
 {
     Q_OBJECT
 public:
-    explicit MyLibraryPage(QWidget* parent = nullptr);
+    explicit MyLibraryPage(QWidget* parent = nullptr, const QString& storage = {});
+
+    void set_local_downloads(bool enabled);
+    void show_media_settings();
 
     /// 全量任务快照（GUI 线程；内部筛 Completed 并重建列表）
     void update_tasks(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
@@ -58,10 +68,18 @@ private:
     void rebuild();
     /// Refresh per-category counts from the unfiltered completed set (UIP-076)
     void update_category_counts();
-    QWidget* make_row(const falcon::daemon::rpc::TaskSnapshot& task);
+    QWidget* make_row(const falcon::daemon::rpc::TaskSnapshot& task,
+                      const std::vector<std::string>& all_paths, const QStringList& favorites);
+    bool matches(const QString& path, const QString& term) const;
+
+    media::Catalog* catalog_ = nullptr;
+    QStackedLayout* views_ = nullptr;
+    CinemaPage* cinema_ = nullptr;
+    bool local_downloads_ = true;
 
     std::vector<falcon::daemon::rpc::TaskSnapshot> completed_;
     QButtonGroup* tabs_ = nullptr;
+    QCheckBox* local_nfo_ = nullptr;
     QLineEdit* query_ = nullptr;
     QScrollArea* scroll_ = nullptr;
     QWidget* empty_ = nullptr;

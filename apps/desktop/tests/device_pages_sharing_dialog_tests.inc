@@ -469,14 +469,20 @@ falcon::daemon::rpc::TaskSnapshot detail_snapshot()
 
 } // namespace
 
-// Subtitle carries task context (prototype screen 21): name · status · speed · ETA
+// The filename heads the dialog, followed by status, speed and ETA.
 TEST(TaskDetailDialogTest, SubLineCarriesStatusSpeedAndEta)
 {
     const falcon::daemon::rpc::TaskSnapshot snapshot = detail_snapshot();
     proto::TaskDetailDialog dialog(snapshot, nullptr);
     auto* sub = dialog.findChild<QLabel*>(QStringLiteral("heroDescription"));
     ASSERT_NE(sub, nullptr);
-    EXPECT_TRUE(sub->text().contains(QStringLiteral("UGitSetup(1).exe")));
+    auto* title = dialog.findChild<QLabel*>(QStringLiteral("heroTitle"));
+    ASSERT_NE(title, nullptr);
+    EXPECT_EQ(title->text(), QStringLiteral("UGitSetup(1).exe"));
+    EXPECT_FALSE(sub->text().contains(title->text()));
+    auto* progress = dialog.findChild<QProgressBar*>("taskDetailProgress");
+    ASSERT_NE(progress, nullptr);
+    EXPECT_EQ(progress->value(), 10);
     EXPECT_TRUE(sub->text().contains(QStringLiteral("下载中")));
     EXPECT_TRUE(sub->text().contains(QStringLiteral("1.0 MB/s")));
     // 9 MB remaining @ 1 MB/s = 9 seconds (fmt:: compact format, matching the speed column)
@@ -484,7 +490,7 @@ TEST(TaskDetailDialogTest, SubLineCarriesStatusSpeedAndEta)
 }
 
 // Completed/paused tasks have no instantaneous speed: omit the dynamic segment
-// entirely, leaving only name · status
+// entirely, leaving only status
 TEST(TaskDetailDialogTest, SubLineOmitsDynamicPartsWhenCompleted)
 {
     falcon::daemon::rpc::TaskSnapshot snapshot = detail_snapshot();
@@ -522,6 +528,7 @@ TEST(TaskDetailDialogTest, DetailCellsUseHumanReadableSizes)
     unknown.total_bytes = 0;
     unknown.downloaded_bytes = 0;
     proto::TaskDetailDialog unknown_dialog(unknown, nullptr);
+    EXPECT_EQ(unknown_dialog.findChild<QProgressBar*>("taskDetailProgress"), nullptr);
     int dashes = 0;
     for (const QLabel* label : unknown_dialog.findChildren<QLabel*>()) {
         if (label->text() == QStringLiteral("—")) {
@@ -609,15 +616,17 @@ TEST(TaskDetailDialogTest, VerificationDistinguishesUnsetAwaitingMetadataAndFail
     EXPECT_TRUE(saw_failed);
 }
 
-// Footer hierarchy (prototype screen 21): "Done" uses the primary style,
+// Footer hierarchy: "Close" uses the primary style,
 // "Add to Cloud" falls back to a plain style
-TEST(TaskDetailDialogTest, FooterPrimaryIsDone)
+TEST(TaskDetailDialogTest, FooterPrimaryIsClose)
 {
     const falcon::daemon::rpc::TaskSnapshot snapshot = detail_snapshot();
     proto::TaskDetailDialog dialog(snapshot, nullptr);
     auto* done = dialog.findChild<QPushButton*>(QStringLiteral("primaryButton"));
     ASSERT_NE(done, nullptr);
-    EXPECT_EQ(done->text(), QStringLiteral("完成"));
+    EXPECT_EQ(done->text(), QStringLiteral("关闭"));
+    done->click();
+    EXPECT_EQ(dialog.result(), QDialog::Accepted);
 
     bool cloud_is_plain = false;
     for (const QPushButton* button : dialog.findChildren<QPushButton*>()) {

@@ -301,6 +301,7 @@ signals:
     void float_shape_changed(bool compact);
     /// Storage node management entry on the storage screen
     void storage_nodes_requested();
+    void media_settings_requested();
 
     /**
      * @brief Signal emitted when the theme mode is selected

@@ -7,6 +7,11 @@
 
 #include "pages/download_page.hpp"
 #include "pages/my_library_page.hpp"
+#include "services/media_nfo.hpp"
+
+#include <QCheckBox>
+#include <QElapsedTimer>
+#include <QFile>
 
 #include <rpc/rpc_snapshots.hpp>
 
@@ -19,6 +24,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTableWidget>
@@ -58,6 +64,92 @@ QStringList pill_texts(QWidget& page)
 QPushButton* find_button(QWidget& root, const QString& object_name)
 {
     return root.findChild<QPushButton*>(object_name);
+}
+
+TEST(MediaNfoTest, ReadsMovieEpisodeAndIgnoresNestedFields) {
+    auto movie = media::parse_nfo(R"(<movie><title>远星 &amp; 来信</title><year>2026</year>
+        <actor><title>Other</title></actor><plot><![CDATA[观测站]]></plot>
+        <uniqueid type="TMDB">123</uniqueid><uniqueid type="imdb">tt456</uniqueid></movie>)");
+    ASSERT_TRUE(movie);
+    EXPECT_EQ(movie->title, QStringLiteral("远星 & 来信"));
+    EXPECT_EQ(movie->plot, QStringLiteral("观测站"));
+    EXPECT_EQ(movie->year, 2026);
+    EXPECT_EQ(movie->ids.at("tmdb"), "123");
+    EXPECT_EQ(movie->ids.at("imdb"), "tt456");
+    auto ep = media::parse_nfo("<episodedetails><showtitle>山野</showtitle><title>林海</title>"
+                               "<season>0</season><episode>3</episode><year>?</year></episodedetails>");
+    ASSERT_TRUE(ep);
+    EXPECT_EQ(ep->show_title, QStringLiteral("山野"));
+    EXPECT_EQ(ep->season, 0);
+    EXPECT_EQ(ep->episode, 3);
+    EXPECT_FALSE(ep->year);
+}
+
+TEST(MediaNfoTest, RejectsBadOrUntrustedDocuments) {
+    EXPECT_FALSE(media::parse_nfo("<movie><title>Film</title>"));
+    EXPECT_FALSE(media::parse_nfo("<movie><title>Film</title></movie><extra/>"));
+    EXPECT_FALSE(media::parse_nfo("<movie><title> </title></movie>"));
+    EXPECT_FALSE(media::parse_nfo("<movie><title>Film</title><plot><a/></plot></movie>"));
+    EXPECT_FALSE(media::parse_nfo("<movie><title>" + QByteArray(513, 'x') + "</title></movie>"));
+    EXPECT_FALSE(media::parse_nfo("<html><title>Not NFO</title></html>"));
+    EXPECT_FALSE(media::parse_nfo(QByteArray(media::max_nfo_bytes + 1, ' ')));
+    EXPECT_FALSE(media::parse_nfo(R"(<!DOCTYPE movie [<!ENTITY x SYSTEM "file:///missing">]>
+        <movie><title>&x;</title></movie>)"));
+}
+
+TEST(MediaNfoTest, LocalSwitchControlsMultiDotSidecarAndKeepsFileName) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QFile video(dir.filePath("Film.2026.mkv"));
+    ASSERT_TRUE(video.open(QIODevice::WriteOnly));
+    video.close();
+    EXPECT_FALSE(media::read_sidecar(video.fileName()));
+    QFile sidecar(dir.filePath("Film.2026.nfo"));
+    ASSERT_TRUE(sidecar.open(QIODevice::WriteOnly));
+    const QByteArray data("<movie><title>远星来信</title></movie>");
+    ASSERT_EQ(sidecar.write(data), data.size());
+    sidecar.close();
+    ASSERT_TRUE(media::read_sidecar(video.fileName()));
+    proto::MyLibraryPage page(nullptr, dir.filePath("storage"));
+    page.show();
+    page.update_tasks({completed_task(4, video.fileName().toStdString(), 100)});
+    auto* local = page.findChild<QCheckBox*>("libraryReadNfo");
+    ASSERT_NE(local, nullptr);
+    EXPECT_TRUE(local->isHidden());
+    for (auto* pill : page.findChildren<QPushButton*>("libraryCategoryButton"))
+        if (pill->text().startsWith(QStringLiteral("片库"))) pill->click();
+    ASSERT_FALSE(local->isHidden());
+    const bool original = local->isChecked();
+    local->setChecked(true);
+    const auto has_title = [&] {
+        for (auto* label : page.findChildren<QLabel*>("sectionTitle"))
+            if (label->isVisible() && label->accessibleName().contains(QStringLiteral("远星来信"))
+                && label->accessibleName().contains("Film.2026.mkv")) return true;
+        return false;
+    };
+    QElapsedTimer timer;
+    timer.start();
+    while (!has_title() && timer.elapsed() < 3000) QApplication::processEvents();
+    EXPECT_TRUE(has_title());
+    local->setChecked(false);
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    EXPECT_FALSE(has_title());
+    local->setChecked(original);
+}
+
+TEST(CompletedFilePageTest, MediaRowsEmitOriginalAudioAndVideoPathsOnly) {
+    proto::MyLibraryPage page;
+    QStringList paths;
+    QObject::connect(&page, &proto::MyLibraryPage::play_requested, &page,
+                     [&](const QString& path) { paths << path; });
+    page.update_tasks({completed_task(100, "/downloads/Film.2026.mkv", 300),
+                       completed_task(101, "/music/Concert.flac", 200),
+                       completed_task(102, "/docs/File.pdf", 100)});
+    for (auto* button : page.findChildren<QPushButton*>())
+        if (button->text() == QStringLiteral("播放")) button->click();
+    paths.sort();
+    EXPECT_EQ(paths, QStringList({"/downloads/Film.2026.mkv", "/music/Concert.flac"}));
+    EXPECT_EQ(page.findChildren<QPushButton*>("copyLibraryPathButton").size(), 3);
 }
 
 TEST(CompletedFilePageTest, MyLibraryClassifiesMultiSuffixDuplicatePathsAndCopiesFullPath) {
@@ -290,6 +382,9 @@ int main(int argc, char** argv)
     qputenv("HOME", config_root.path().toUtf8());
 #endif
     QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("FalconTest");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config_root.path());
     QStandardPaths::setTestModeEnabled(true);
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

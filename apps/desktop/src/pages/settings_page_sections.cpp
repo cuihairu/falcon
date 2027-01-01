@@ -1339,6 +1339,12 @@ QWidget* SettingsPage::create_playback_section_widget()
     layout->setSpacing(0);
     layout->setContentsMargins(16, 8, 16, 16);
 
+    auto library = add_settings_row(this, layout, tr("媒体库"), tr("管理片库目录、本地识别与海报缓存"));
+    auto* metadata = new QPushButton(tr("元数据与刮削"), this);
+    metadata->setObjectName("smButton");
+    library.row->addWidget(metadata);
+    connect(metadata, &QPushButton::clicked, this, &SettingsPage::media_settings_requested);
+
     auto player = add_settings_row(this, layout, tr("播放器"));
     playback_player_combo_ = new QComboBox(this);
     playback_player_combo_->addItem(tr("系统默认（按文件关联）"));
