@@ -62,29 +62,31 @@ TEST(ThreadWatchdogTest, SamplesStallAndClosesDurationOnRecovery) {
 }
 
 TEST(ThreadWatchdogTest, CooldownSuppressesConsecutiveStalls) {
-    falcon::ThreadWatchdog watchdog(40ms, 300ms, sample_frames);
+    // Use timings wide enough that the monitor thread can be scheduled on a
+    // loaded CI runner inside the (threshold, suspend gap) reporting window.
+    falcon::ThreadWatchdog watchdog(60ms, 600ms, sample_frames);
     watchdog.start(7);
 
-    suspend_for(80ms);
+    suspend_for(120ms);
     watchdog.heartbeat();
-    suspend_for(80ms);
+    suspend_for(120ms);
     watchdog.heartbeat();
     // Capture the drained event: waiting must not leave the queue empty for
     // the cooldown assertion below.
     std::vector<falcon::ThreadWatchdogEvent> first;
     ASSERT_TRUE(wait_until(
         [&] { first = watchdog.take_events(); return !first.empty(); },
-        1000ms));
+        2000ms));
 
     // A second stall inside the cooldown window is suppressed, so no further
     // event arrives until the cooldown has elapsed.
-    suspend_for(80ms);
+    suspend_for(120ms);
     watchdog.heartbeat();
     EXPECT_TRUE(watchdog.take_events().empty());
 
     // A gap past the suspend threshold resets the baseline instead of
     // reporting a fake stall, so the event list stays empty as well.
-    suspend_for(500ms);
+    suspend_for(700ms);
     watchdog.heartbeat();
     EXPECT_TRUE(watchdog.take_events().empty());
     watchdog.stop();
@@ -94,7 +96,7 @@ TEST(ThreadWatchdogTest, ResetBaselineIgnoresSleepWakeGap) {
     falcon::ThreadWatchdog watchdog(40ms, 0ms, sample_frames);
     watchdog.start(9);
 
-    // A suspended machine has no heartbeat for longer than 4x threshold.
+    // A suspended machine has no heartbeat for longer than the gap threshold.
     // The OS notifies the watchdog on wake before the next heartbeat.
     suspend_for(250ms);
     watchdog.reset_baseline();

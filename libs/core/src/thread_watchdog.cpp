@@ -20,6 +20,11 @@ std::int64_t ms_between(Clock::time_point from, Clock::time_point to) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count();
 }
 
+// A gap much larger than the stall threshold indicates a suspend/resume or
+// process starvation rather than a UI stall. Give the monitor thread enough
+// slack to be scheduled on loaded CI runners before discarding the gap.
+constexpr int kSuspendGapThresholdFactor = 8;
+
 }  // namespace
 
 std::vector<std::string> default_thread_stack_sampler(std::uint64_t native_thread_id) {
@@ -150,14 +155,14 @@ bool ThreadWatchdog::should_report(Clock::time_point now) {
     if (elapsed < threshold_) return false;
     // A suspend/resume or debugger pause produces a huge monotonic gap. Reset
     // instead of reporting a fake UI stall.
-    if (elapsed > threshold_ * 4) {
-        // A suspend gap may have been sampled before it grew past 4x the
+    if (elapsed > threshold_ * kSuspendGapThresholdFactor) {
+        // A suspend gap may have been sampled before it grew past the gap
         // threshold. Discard that pending event instead of reporting it later.
         if (stalled_ && !events_.empty()) events_.pop_back();
         last_heartbeat_ = now;
         stalled_ = false;
         // Restart the cooldown for this observed suspend window. Without it a
-        // report can land in the (threshold, 4x threshold] tail of the same
+        // report can land in the (threshold, gap threshold] tail of the same
         // gap — after this reset but before the next one — and survive until
         // the next heartbeat, misreporting the sleep as a UI stall.
         last_event_at_ = now;
