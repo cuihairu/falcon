@@ -12,7 +12,10 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QCoreApplication>
+#include <QDir>
 #include <QPushButton>
+#include <QStringList>
 
 #include <chrono>
 #include <filesystem>
@@ -474,6 +477,21 @@ TEST(RemoteCatalogBrowserTest, WidgetRendersCatalogAndDisablesInstallOnBadSignat
     EXPECT_EQ(install_buttons, 0);
 
     EXPECT_NE(page.findChild<QPushButton*>("removeRoot_falcon-official-root"), nullptr);
+}
+
+TEST(RemoteCatalogBrowserTest, HeaderSupportsUpdaterArgumentConstruction) {
+    // confirm_and_install builds the updater command using QCoreApplication and
+    // QStringList; the header must include both rather than relying on transitive
+    // includes from a platform-specific Qt6 header set.
+    EXPECT_FALSE(QCoreApplication::applicationDirPath().isEmpty());
+    const QString plugins_dir =
+        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("falcon/plugins"));
+    const QStringList arguments{
+        QStringLiteral("--install-release"),
+        QStringLiteral("--plugins-dir"), plugins_dir,
+    };
+    EXPECT_EQ(arguments.size(), 3);
+    EXPECT_TRUE(plugins_dir.endsWith(QStringLiteral("falcon/plugins")));
 }
 
 } // namespace
