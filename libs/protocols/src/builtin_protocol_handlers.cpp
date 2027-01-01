@@ -122,6 +122,13 @@ std::vector<BuiltinProtocolInfo> describe_builtin_protocols() {
 
 namespace {
 
+#if defined(FALCON_ENABLE_BT_PLUGIN) && defined(FALCON_USE_LIBTORRENT)
+// libtorrent's session listens on 6881 at construction. Keep it silent until a
+// BT native session is actually created so download-only instances never open
+// listening sockets before capability checks allow a BT task.
+constexpr const char* kBtDefaultListenInterfaces = "0.0.0.0:6881,[::]:6881";
+#endif
+
 void register_native_session_route(ProtocolRegistry& registry,
                                    const std::string& name,
                                    std::vector<std::string> schemes) {
@@ -140,6 +147,13 @@ void register_native_session_route(ProtocolRegistry& registry,
             throw UnsupportedProtocolException(
                 "Built-in protocol has no native session provider: " + name);
         }
+#if defined(FALCON_ENABLE_BT_PLUGIN) && defined(FALCON_USE_LIBTORRENT)
+        if (name == "bittorrent") {
+            if (auto* bt = dynamic_cast<protocols::BitTorrentHandler*>(h)) {
+                bt->set_listen_interfaces(kBtDefaultListenInterfaces);
+            }
+        }
+#endif
         auto session = provider->create_session(p);
         if (!session) {
             throw UnsupportedProtocolException(
@@ -161,7 +175,15 @@ void register_builtin_protocol_handlers(ProtocolRegistry& registry) {
     handlers.push_back(protocols::create_ftp_handler());
 #endif
 #ifdef FALCON_ENABLE_BT_PLUGIN
-    handlers.push_back(protocols::create_bittorrent_handler());
+    auto bt_handler = protocols::create_bittorrent_handler();
+#ifdef FALCON_USE_LIBTORRENT
+    if (bt_handler) {
+        if (auto* bt = dynamic_cast<protocols::BitTorrentHandler*>(bt_handler.get())) {
+            bt->set_listen_interfaces("");
+        }
+    }
+#endif
+    handlers.push_back(std::move(bt_handler));
 #endif
 #ifdef FALCON_ENABLE_SFTP_PLUGIN
     handlers.push_back(protocols::create_sftp_handler());

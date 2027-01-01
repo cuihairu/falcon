@@ -7,8 +7,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
+
+#if defined(FALCON_ENABLE_BT_PLUGIN) && defined(FALCON_USE_LIBTORRENT)
+#include "../plugins/bittorrent/bittorrent_plugin.hpp"
+#endif
 
 TEST(BuiltinProtocolHandlersTest, BuiltinProtocolDescriptionReflectsRegistryIntegration) {
     const auto protocols = falcon::describe_builtin_protocols();
@@ -54,6 +61,30 @@ TEST(BuiltinProtocolHandlersTest, LoadBuiltinHandlersRegistersHttpWhenEnabled) {
               protocols.end());
 #else
     GTEST_SKIP() << "HTTP handler not enabled";
+#endif
+}
+
+TEST(BuiltinProtocolHandlersTest, BitTorrentHandlerDoesNotListenBeforeSession) {
+#if defined(FALCON_ENABLE_BT_PLUGIN) && defined(FALCON_USE_LIBTORRENT)
+    falcon::ProtocolRegistry registry;
+    falcon::register_builtin_protocol_handlers(registry);
+    auto* handler = registry.get_handler("bittorrent");
+    ASSERT_NE(handler, nullptr);
+    auto* bt = dynamic_cast<falcon::protocols::BitTorrentHandler*>(handler);
+    ASSERT_NE(bt, nullptr);
+    // libtorrent binds listen sockets asynchronously on its network thread, so
+    // watch the port for a short window instead of trusting a single instant.
+    std::uint16_t observed_port = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (std::chrono::steady_clock::now() < deadline) {
+        observed_port = bt->listen_port();
+        if (observed_port != 0) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    EXPECT_EQ(observed_port, 0)
+        << "builtin handler registration must not open BT listeners before authorization";
+#else
+    GTEST_SKIP() << "libtorrent-backed BT handler not enabled";
 #endif
 }
 
@@ -146,7 +177,8 @@ TEST(BuiltinProtocolHandlersTest, MetalinkUrlRoutesBeforeGenericHttp) {
     ASSERT_NE(metalink_handler, nullptr);
     EXPECT_EQ(metalink_handler->protocol_name(), "metalink");
 
-    // 无后缀的普通 URL 不受截获影响(HTTP 插件在无 libcurl 的构建里不注册)
+    // A plain URL without a metalink suffix is not intercepted; the HTTP
+    // handler is not registered in builds without libcurl.
     auto* plain = manager.get_handler_for_url("http://example.com/file.zip");
 #ifdef FALCON_USE_CURL
     ASSERT_NE(plain, nullptr);
