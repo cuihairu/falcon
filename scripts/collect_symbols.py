@@ -15,6 +15,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -113,11 +114,15 @@ def dsym_uuid(path: Path) -> str:
     return "sha256:" + sha256(path)
 
 
-def walk_candidates(root: Path, suffix: str):
+def walk_candidates(root: Path, suffix: str, exclude: set[Path] | None = None):
+    excluded = {path.resolve() for path in (exclude or set())}
     for current, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in {
-            "vcpkg_installed", "CMakeFiles", "Testing", ".git",
-        }]
+        current_path = Path(current).resolve()
+        dirs[:] = [
+            d for d in dirs
+            if d not in {"vcpkg_installed", "CMakeFiles", "Testing", ".git"}
+            and (current_path / d).resolve() not in excluded
+        ]
         for name in files:
             if name.endswith(suffix):
                 yield Path(current) / name
@@ -133,6 +138,8 @@ def copy_retried(source: Path, target: Path, attempts: int = 14,
     loaded runners; use capped exponential backoff (~3 minutes total) so the
     symbol archive stays complete instead of failing the whole job.
     """
+    if source.resolve() == target.resolve():
+        raise ValueError(f"cannot copy a file onto itself: {source}")
     last_error: Exception | None = None
     wait = delay
     for attempt in range(attempts):
@@ -151,7 +158,10 @@ def copy_retried(source: Path, target: Path, attempts: int = 14,
 
 def collect_windows(root: Path, out: Path, platform: str, arch: str, commit: str):
     entries = []
-    for source in walk_candidates(root, ".pdb"):
+    # The archive output lives inside build-desktop. Exclude it so os.walk
+    # never re-discovers files copied earlier in the same pass and tries to
+    # copy them onto themselves (WinError 32 on Windows).
+    for source in walk_candidates(root, ".pdb", exclude={out}):
         module = source.stem
         target_dir = out / "pdb"
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -237,14 +247,65 @@ def collect_linux(root: Path, out: Path, platform: str, arch: str, commit: str):
     return entries
 
 
+def self_test() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        out = root / "symbols"
+        pdb_dir = out / "pdb"
+        pdb_dir.mkdir(parents=True)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        source = bin_dir / "falcon-desktop.pdb"
+        source.write_bytes(b"desktop")
+        (bin_dir / "falcon-daemon.pdb").write_bytes(b"daemon")
+        archived = pdb_dir / "falcon-desktop.pdb"
+        archived.write_bytes(b"desktop")
+
+        # The unfiltered walk must see the archived copy, reproducing the
+        # Windows self-copy that failed with WinError 32 in CI.
+        if len(list(walk_candidates(root, ".pdb"))) != 3:
+            print("collect_symbols self-test: fixture did not reproduce archive walk",
+                  file=sys.stderr)
+            return 1
+        filtered = sorted(p.name for p in walk_candidates(root, ".pdb",
+                                                          exclude={out}))
+        if filtered != ["falcon-daemon.pdb", "falcon-desktop.pdb"]:
+            print(f"collect_symbols self-test: exclusion failed ({filtered})",
+                  file=sys.stderr)
+            return 1
+
+        try:
+            copy_retried(archived, archived)
+        except ValueError:
+            pass
+        else:
+            print("collect_symbols self-test: self-copy was not rejected",
+                  file=sys.stderr)
+            return 1
+
+        target = pdb_dir / "copy.pdb"
+        copy_retried(source, target, attempts=1, delay=0)
+        if target.read_bytes() != b"desktop":
+            print("collect_symbols self-test: normal copy failed", file=sys.stderr)
+            return 1
+    print("collect_symbols self-test: allow 1/1, forbid 2/2")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--build-dir", required=True)
-    parser.add_argument("--output-dir", required=True)
-    parser.add_argument("--platform", required=True)
-    parser.add_argument("--arch", required=True)
-    parser.add_argument("--commit", required=True)
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--build-dir")
+    parser.add_argument("--output-dir")
+    parser.add_argument("--platform")
+    parser.add_argument("--arch")
+    parser.add_argument("--commit")
     args = parser.parse_args()
+    if args.self_test:
+        return self_test()
+    for required in ("build_dir", "output_dir", "platform", "arch", "commit"):
+        if not getattr(args, required):
+            parser.error(f"--{required.replace('_', '-')} is required")
 
     root = Path(args.build_dir).resolve()
     out = Path(args.output_dir).resolve()
