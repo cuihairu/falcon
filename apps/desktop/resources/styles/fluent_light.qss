@@ -1036,7 +1036,7 @@ QProgressBar::chunk {
 
 #topBar {
     background-color: {{window}};
-    border-bottom: 1px solid {{card}};
+    border-bottom: 1px solid {{divider}};
 }
 
 #brandMark {

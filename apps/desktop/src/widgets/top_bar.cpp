@@ -82,6 +82,9 @@ void TopBar::setup_ui()
 {
     setFixedHeight(kTopBarHeight);
     setObjectName("topBar");
+    // Plain QWidget does not paint stylesheet borders unless styled background
+    // is enabled; the prototype's 1px topbar divider depends on this attribute.
+    setAttribute(Qt::WA_StyledBackground, true);
 
     auto* main_layout = new QHBoxLayout(this);
     main_layout->setContentsMargins(0, 10, 12, 10);

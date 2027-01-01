@@ -72,6 +72,7 @@ QString icon_path(Id id)
         case Id::ChevronDown:  return QStringLiteral(":/icons/chevron-down.svg");
         case Id::FalconGlyph:  return QStringLiteral(":/icons/falcon-glyph.svg");
         case Id::Bolt:         return QStringLiteral(":/icons/bolt.svg");
+        case Id::Seed:         return QStringLiteral(":/icons/seed.svg");
     }
     return QString();
 }

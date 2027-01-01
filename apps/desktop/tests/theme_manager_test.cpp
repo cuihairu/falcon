@@ -1002,7 +1002,24 @@ TEST_F(ThemeManagerTest, StatusBarQssUsesTintedBackgroundAndDividerTopBorder)
         EXPECT_TRUE(qss.contains(QStringLiteral("#statusBar {")));
         EXPECT_TRUE(qss.contains(QStringLiteral("border-top: 1px solid")));
         EXPECT_FALSE(qss.contains(QStringLiteral("background-color: {{window}}")));
+        // Match the prototype topbar/sidebar 1px dividers in both themes.
+        const auto block = [&qss](const QString& selector) {
+            const int start = qss.indexOf(selector);
+            if (start < 0) return QString();
+            const int end = qss.indexOf(QStringLiteral("\n}"), start);
+            return end < 0 ? QString() : qss.mid(start, end - start);
+        };
+        const QString top_bar = block(QStringLiteral("#topBar {"));
+        const QString side_bar = block(QStringLiteral("#sideBar {"));
+        EXPECT_TRUE(top_bar.contains(QStringLiteral("border-bottom: 1px solid #")));
+        EXPECT_TRUE(side_bar.contains(QStringLiteral("border-right: 1px solid #")));
+        EXPECT_FALSE(top_bar.contains(QStringLiteral("{{")));
+        EXPECT_FALSE(side_bar.contains(QStringLiteral("{{")));
     }
+    // Plain QWidget only paints QSS borders/backgrounds when styled background
+    // is enabled; otherwise all three shell dividers disappear on Windows.
+    falcon::desktop::StatusBar status_bar;
+    EXPECT_TRUE(status_bar.testAttribute(Qt::WA_StyledBackground));
 }
 
 TEST_F(ThemeManagerTest, ComboPopupStyleSuppressesNativeSquarePanel)
@@ -1196,6 +1213,12 @@ TEST_F(ThemeManagerTest, TrayMenuPopupHasRoundedRulesWithoutSquareShadow)
     const auto hwnd = reinterpret_cast<HWND>(menu->winId());
     EXPECT_EQ(GetClassLongPtrW(hwnd, GCL_STYLE) & CS_DROPSHADOW, 0L)
         << "tray menu must not carry a rectangular native shadow outside its rounded surface";
+    // QSS font-size resets HintingPreference to PreferDefaultHinting; the
+    // popup filter must restore PreferFullHinting for crisp fractional-DPR text.
+    EXPECT_EQ(menu->font().hintingPreference(), QFont::PreferFullHinting)
+        << "tray menu must keep the application-wide FullHinting text sharpening";
+    EXPECT_TRUE(menu->font().styleStrategy() & QFont::NoSubpixelAntialias)
+        << "tray menu must suppress RGB subpixel color fringes";
 #endif
     auto* submenu = submenus.first();
     submenu->popup(QPoint(260, 40));
@@ -1207,6 +1230,10 @@ TEST_F(ThemeManagerTest, TrayMenuPopupHasRoundedRulesWithoutSquareShadow)
     const auto sub_hwnd = reinterpret_cast<HWND>(submenu->winId());
     EXPECT_EQ(GetClassLongPtrW(sub_hwnd, GCL_STYLE) & CS_DROPSHADOW, 0L)
         << "tray submenu must not carry a rectangular native shadow either";
+    EXPECT_EQ(submenu->font().hintingPreference(), QFont::PreferFullHinting)
+        << "tray submenu must keep the application-wide FullHinting text sharpening";
+    EXPECT_TRUE(submenu->font().styleStrategy() & QFont::NoSubpixelAntialias)
+        << "tray submenu must suppress RGB subpixel color fringes";
 #endif
     submenu->close();
     menu->close();

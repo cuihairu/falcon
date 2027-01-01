@@ -69,6 +69,7 @@ enum class Id {
     ChevronDown,
     FalconGlyph,
     Bolt,
+    Seed,
 };
 
 /** 语义着色角色:取值来自当前主题 ThemeTokens */

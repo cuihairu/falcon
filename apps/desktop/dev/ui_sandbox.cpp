@@ -301,6 +301,14 @@ int main(int argc, char** argv)
                              "tray menu class=%ls style=0x%lx dropshadow=%d\n",
                              class_name, static_cast<unsigned long>(style),
                              (style & CS_DROPSHADOW) != 0 ? 1 : 0);
+                const QFont menu_font = menu->font();
+                std::fprintf(stderr,
+                             "tray font=%s pixelSize=%d hinting=%d dpr=%.2f "
+                             "appHinting=%d\n",
+                             qPrintable(menu_font.family()), menu_font.pixelSize(),
+                             static_cast<int>(menu_font.hintingPreference()),
+                             qApp->devicePixelRatio(),
+                             static_cast<int>(qApp->font().hintingPreference()));
 #endif
             }
             if (auto* submenu = menu->findChild<QMenu*>(QStringLiteral("trayMenuSub"))) {

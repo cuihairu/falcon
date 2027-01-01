@@ -140,6 +140,24 @@ TEST(StatusBarChips, StatusBarUses28pxFormAndCustomContextMenuActions)
     delete menu;
 }
 
+TEST(StatusBarChips, PrototypeEntriesHaveIcons)
+{
+    StatusBar bar;
+    const QStringList sections = {"down", "up", "seed", "shares", "devices"};
+    for (const auto& section : sections) {
+        const QPushButton* button = nullptr;
+        for (auto* candidate : bar.findChildren<QPushButton*>("statusAction")) {
+            if (candidate->property("section").toString() == section) {
+                button = candidate;
+                break;
+            }
+        }
+        ASSERT_NE(button, nullptr) << qPrintable(section);
+        EXPECT_FALSE(button->icon().isNull())
+            << "status bar entry " << qPrintable(section) << " must match prototype icon";
+    }
+}
+
 } // namespace falcon::desktop
 
 // QApplication 级 main（无显示环境回落 offscreen），与 page/theme 测试同口径

@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QEvent>
+#include <QFont>
 #include <QMenu>
 #include <QObject>
 #include <QPointer>
@@ -109,6 +110,21 @@ private:
                         SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                                          SWP_FRAMECHANGED);
+                    }
+                    // QSS font-size rebuilds the menu QFont with
+                    // PreferDefaultHinting, discarding the application-wide
+                    // PreferFullHinting installed for crisp glyphs at fractional
+                    // DPR. Restore full hinting on popup menus and request the
+                    // no-subpixel strategy for engines that honor it, without
+                    // changing the application-wide font rendering policy.
+                    QFont font = widget->font();
+                    const auto strategy = static_cast<QFont::StyleStrategy>(
+                        font.styleStrategy() | QFont::NoSubpixelAntialias);
+                    if (font.hintingPreference() != QFont::PreferFullHinting ||
+                        font.styleStrategy() != strategy) {
+                        font.setHintingPreference(QFont::PreferFullHinting);
+                        font.setStyleStrategy(strategy);
+                        widget->setFont(font);
                     }
 #endif
                 }

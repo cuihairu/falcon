@@ -37,6 +37,10 @@ void StatusBar::setup_ui()
 {
     setFixedHeight(kStatusBarHeight);
     setObjectName("statusBar");
+    // Plain QWidget does not paint stylesheet backgrounds or borders unless
+    // styled background is enabled; the prototype's tinted status bar and its
+    // 1px top divider depend on this attribute.
+    setAttribute(Qt::WA_StyledBackground, true);
 
     main_layout_ = new QHBoxLayout(this);
     // A 1px top offset compensates for the 1px top divider so centered entries
@@ -65,6 +69,7 @@ void StatusBar::setup_ui()
     upload_speed_->setIcon(icons::themed(icons::Id::Upload, icons::ColorRole::Success));
     upload_count_ = item("up", tr("0 项"), "active-uploads");
     seeding_count_ = item("seed", tr("做种 0"), "seeding");
+    seeding_count_->setIcon(icons::themed(icons::Id::Seed, icons::ColorRole::TextSecondary));
     connect(speed_label_, &QPushButton::clicked, this, [this] { emit rateClicked(false); });
     connect(upload_speed_, &QPushButton::clicked, this, [this] { emit rateClicked(true); });
     // Semantic status badges keep success/warn/danger/accent tokens present on

@@ -72,6 +72,9 @@ void SideBar::setup_ui()
     using Id = icons::Id;
     setFixedWidth(kSideBarWidth);
     setObjectName("sideBar");
+    // Plain QWidget does not paint stylesheet borders unless styled background
+    // is enabled; the prototype's 1px sidebar divider depends on this attribute.
+    setAttribute(Qt::WA_StyledBackground, true);
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 9, 1, 12);
     root->setSpacing(6);
