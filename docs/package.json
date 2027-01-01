@@ -20,7 +20,7 @@
     "node": ">=22.0.0"
   },
   "devDependencies": {
-    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist": "^6.0.1",
     "@fontsource-variable/geist-mono": "^6.0.1",
     "vitepress": "^1.6.3"
   },
