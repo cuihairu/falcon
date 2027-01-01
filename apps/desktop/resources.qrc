@@ -13,6 +13,8 @@
         <file alias="tmdb-blue-short.svg">resources/icons/tmdb-blue-short.svg</file>
         <file alias="falcon.svg">resources/icons/falcon.svg</file>
         <file alias="falcon-glyph.svg">resources/icons/falcon-glyph.svg</file>
+        <file alias="bolt.svg">resources/icons/bolt.svg</file>
+        <file alias="check-accent.svg">resources/icons/check-accent.svg</file>
         <file alias="falcon-mark.svg">resources/icons/falcon-mark.svg</file>
         <file alias="minus.svg">resources/icons/minus.svg</file>
         <file alias="square.svg">resources/icons/square.svg</file>

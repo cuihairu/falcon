@@ -53,6 +53,7 @@
 #endif
 #include <QTimer>
 #include <QToolButton>
+#include <QVBoxLayout>
 #include <QVariant>
 #include <gtest/gtest.h>
 
@@ -1120,20 +1121,38 @@ TEST_F(ThemeManagerTest, ContextMenuPopupHasRoundedRulesWithoutSquareShadow)
 TEST_F(ThemeManagerTest, TrayMenuPopupHasRoundedRulesWithoutSquareShadow)
 {
     manager_->apply_stylesheet();
+    const auto block = [](const QString& qss, const QString& selector) {
+        const int start = qss.indexOf(selector);
+        if (start == -1) return QString();
+        const int end = qss.indexOf(QLatin1Char('}'), start);
+        return end == -1 ? QString() : qss.mid(start, end - start);
+    };
     for (const auto theme : {ThemeType::Light, ThemeType::Dark}) {
         const QString qss = manager_->stylesheet(theme);
-        const int tray_start = qss.indexOf(QStringLiteral("QMenu#trayMenu {"));
-        ASSERT_NE(tray_start, -1);
-        const int tray_end = qss.indexOf(QLatin1Char('}'), tray_start);
-        ASSERT_NE(tray_end, -1);
-        EXPECT_FALSE(qss.mid(tray_start, tray_end - tray_start)
-                         .contains(QStringLiteral("border-radius")));
-        const int header_start = qss.indexOf(QStringLiteral("QWidget#trayMenuHeader {"));
-        ASSERT_NE(header_start, -1);
-        const int header_end = qss.indexOf(QLatin1Char('}'), header_start);
-        ASSERT_NE(header_end, -1);
-        EXPECT_TRUE(qss.mid(header_start, header_end - header_start)
+        // Prototype .tray-menu / .tm-head / .tm-item / .tm-sep / .tm-sub spacing.
+        const QString tray = block(qss, QStringLiteral("QMenu#trayMenu {"));
+        EXPECT_TRUE(tray.contains(QStringLiteral("min-width: 232px;")));
+        EXPECT_TRUE(tray.contains(QStringLiteral("padding: 6px;")));
+        EXPECT_TRUE(tray.contains(QStringLiteral("border-radius: 9px;")));
+        const QString item = block(qss, QStringLiteral("QMenu#trayMenu::item {"));
+        EXPECT_TRUE(item.contains(QStringLiteral("padding: 5px 9px 5px 9px;")));
+        EXPECT_TRUE(item.contains(QStringLiteral("margin: 0;")));
+        EXPECT_TRUE(item.contains(QStringLiteral("border-radius: 6px;")));
+        EXPECT_TRUE(item.contains(QStringLiteral("font-size: 12.5px;")));
+        const QString sep = block(qss, QStringLiteral("QMenu#trayMenu::separator {"));
+        EXPECT_TRUE(sep.contains(QStringLiteral("margin: 5px 4px;")));
+        EXPECT_TRUE(block(qss, QStringLiteral("QMenu#trayMenu::indicator {"))
+                        .contains(QStringLiteral("subcontrol-position: right center;")));
+        const QString sub = block(qss, QStringLiteral("QMenu#trayMenuSub {"));
+        EXPECT_TRUE(sub.contains(QStringLiteral("min-width: 146px;")));
+        EXPECT_TRUE(sub.contains(QStringLiteral("padding: 5px;")));
+        EXPECT_TRUE(sub.contains(QStringLiteral("border-radius: 8px;")));
+        EXPECT_TRUE(block(qss, QStringLiteral("QWidget#trayMenuHeader {"))
                         .contains(QStringLiteral("background: transparent;")));
+        EXPECT_TRUE(block(qss, QStringLiteral("QLabel#trayMenuBrand {"))
+                        .contains(QStringLiteral("font-size: 12.5px;")));
+        EXPECT_TRUE(block(qss, QStringLiteral("QLabel#trayMenuSummary {"))
+                        .contains(QStringLiteral("font-size: 11px;")));
     }
 
     QWidget parent;
@@ -1143,6 +1162,18 @@ TEST_F(ThemeManagerTest, TrayMenuPopupHasRoundedRulesWithoutSquareShadow)
     ASSERT_NE(menu, nullptr);
     EXPECT_EQ(menu->objectName(), QStringLiteral("trayMenu"));
     EXPECT_TRUE(ComboPopupStyle::is_menu_popup(menu));
+    // Header spacing mirrors .tm-head (7px top, 9px horizontal, 9px bottom
+    // plus 5px clearance) and its 2px brand/summary gap.
+    auto* header = menu->findChild<QWidget*>(QStringLiteral("trayMenuHeader"));
+    ASSERT_NE(header, nullptr);
+    auto* header_layout = qobject_cast<QVBoxLayout*>(header->layout());
+    ASSERT_NE(header_layout, nullptr);
+    EXPECT_EQ(header_layout->contentsMargins(), QMargins(9, 7, 9, 14));
+    EXPECT_EQ(header_layout->spacing(), 2);
+    auto* mark = menu->findChild<QLabel*>(QStringLiteral("trayMenuMark"));
+    ASSERT_NE(mark, nullptr);
+    const QPixmap mark_pixmap = mark->pixmap(Qt::ReturnByValue);
+    EXPECT_EQ(mark_pixmap.size() / mark_pixmap.devicePixelRatioF(), QSize(16, 16));
     const auto submenus = menu->findChildren<QMenu*>();
     ASSERT_FALSE(submenus.isEmpty());
     for (auto* submenu : submenus) {

@@ -2119,10 +2119,10 @@
     floatMenu.hidden=!open;
     floatEntry.setAttribute('aria-expanded',String(open));
   }
+  showFloatMenu(true);
   function showTrayMenu(open){
     trayMenu.hidden=!open;
     trayIcon.setAttribute('aria-expanded',String(open));
-    showFloatMenu(false);
   }
   trayIcon.onclick=()=>showTrayMenu(trayMenu.hidden);
   trayIcon.oncontextmenu=e=>{e.preventDefault();showTrayMenu(true);};

@@ -34,21 +34,27 @@ const char kTrayQuitActionText[] = "退出 Falcon";
 QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
                        bool float_enabled, bool autostart_enabled)
 {
+    // Match the prototype .tray-menu dimensions and spacing: 232px wide,
+    // 6px menu padding, 9px header padding (7px top / 9px bottom) plus 5px
+    // bottom clearance, 2px brand/summary gap and 6px brand icon gap.
     QMenu* menu = new QMenu(parent);
     menu->setObjectName(QStringLiteral("trayMenu"));
-    menu->setMinimumWidth(248);
+    // Do not cap the width: Qt lays out tab-aligned shortcut hints against
+    // the menu sizeHint, so a hard maximum would clip the right-hand hints.
+    menu->setMinimumWidth(232);
 
     auto* header = new QWidget(menu);
     header->setObjectName("trayMenuHeader");
     auto* header_layout = new QVBoxLayout(header);
-    header_layout->setContentsMargins(10, 8, 10, 8);
-    header_layout->setSpacing(7);
+    header_layout->setContentsMargins(9, 7, 9, 14);
+    header_layout->setSpacing(2);
     auto* brand_row = new QHBoxLayout();
     brand_row->setContentsMargins(0, 0, 0, 0);
-    brand_row->setSpacing(8);
+    brand_row->setSpacing(6);
     auto* mark = new QLabel(header);
     mark->setObjectName("trayMenuMark");
-    mark->setPixmap(QIcon(QStringLiteral(":/icons/falcon-mark.svg")).pixmap(QSize(22, 22)));
+    mark->setPixmap(icons::themed(icons::Id::FalconGlyph, icons::ColorRole::Accent)
+                        .pixmap(QSize(16, 16)));
     auto* brand = new QLabel(QStringLiteral("Falcon"), header);
     brand->setObjectName("trayMenuBrand");
     brand_row->addWidget(mark, 0, Qt::AlignVCenter);
@@ -69,26 +75,29 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
         summary->setText(hooks.summary ? hooks.summary() : QString());
     });
 
-    auto* show_action = menu->addAction(QObject::tr("显示 / 隐藏主界面"));
-    show_action->setIcon(QIcon(":/icons/falcon-mark.svg"));
+    // The prototype renders right-aligned kbd hints after a tab character.
+    auto* show_action = menu->addAction(QObject::tr("显示 / 隐藏主界面") +
+                                        QStringLiteral("\t左键单击"));
     if (hooks.toggle_main) {
         QObject::connect(show_action, &QAction::triggered, hooks.toggle_main);
     }
 
-    // 原型 tray-windows 屏：「新建任务」带 kbd Ctrl N（差异 50）。QMenu 不渲染
-    // QAction::shortcut 文本，快捷键提示与真实绑定由主窗的 QAction 持有
-    // （QKeySequence::New），菜单项按同一组合逐字展示
+    // Keep the hint text aligned with the prototype; the real Ctrl+N binding
+    // remains on the main window QAction(QKeySequence::New).
     auto* new_task_action =
-        menu->addAction(QObject::tr("新建任务") + QStringLiteral("\tCtrl+N"));
-    new_task_action->setIcon(icons::themed(icons::Id::Plus));
+        menu->addAction(QObject::tr("新建下载") + QStringLiteral("\tCtrl N"));
+    new_task_action->setIcon(
+        icons::themed(icons::Id::Plus, icons::ColorRole::TextSecondary));
     if (hooks.new_task) {
         QObject::connect(new_task_action, &QAction::triggered, hooks.new_task);
     }
 
-    auto* pause_all_action = menu->addAction(QObject::tr("全部暂停（0）"));
-    pause_all_action->setIcon(icons::themed(icons::Id::Pause));
-    auto* resume_action = menu->addAction(QObject::tr("继续已暂停任务（0）"));
-    resume_action->setIcon(icons::themed(icons::Id::Play));
+    auto* pause_all_action = menu->addAction(QObject::tr("全部暂停"));
+    pause_all_action->setIcon(
+        icons::themed(icons::Id::Pause, icons::ColorRole::TextSecondary));
+    auto* resume_action = menu->addAction(QObject::tr("继续已暂停任务"));
+    resume_action->setIcon(
+        icons::themed(icons::Id::Play, icons::ColorRole::TextSecondary));
     if (hooks.pause_all) {
         QObject::connect(pause_all_action, &QAction::triggered, hooks.pause_all);
     }
@@ -99,8 +108,6 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
                      [hooks, pause_all_action, resume_action]() {
         const auto counts = hooks.task_action_counts
             ? hooks.task_action_counts() : qMakePair(0, 0);
-        pause_all_action->setText(QObject::tr("全部暂停（%1）").arg(counts.first));
-        resume_action->setText(QObject::tr("继续已暂停任务（%1）").arg(counts.second));
         pause_all_action->setEnabled(counts.first > 0);
         resume_action->setEnabled(counts.second > 0);
     });
@@ -109,7 +116,8 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
     menu->addSeparator();
 
     auto* show_code_action = menu->addAction(QObject::tr("展示传送码"));
-    show_code_action->setIcon(icons::themed(icons::Id::QrCode));
+    show_code_action->setIcon(
+        icons::themed(icons::Id::QrCode, icons::ColorRole::TextSecondary));
     if (hooks.show_code) {
         QObject::connect(show_code_action, &QAction::triggered, hooks.show_code);
     }
@@ -118,6 +126,9 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
     // 永久关闭 / 总显示 / 仅下载时显示），否则保留旧布尔勾选项
     if (hooks.set_float_policy) {
         auto* float_menu = new QMenu(QObject::tr("悬浮速度窗"), menu);
+        float_menu->setObjectName(QStringLiteral("trayMenuSub"));
+        float_menu->menuAction()->setIcon(
+            icons::themed(icons::Id::Bolt, icons::ColorRole::TextSecondary));
         auto* policy_group = new QActionGroup(float_menu);
         policy_group->setExclusive(true);
         const int current = hooks.float_policy ? hooks.float_policy()
@@ -148,6 +159,8 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
     } else {
         // 悬浮速度窗开关（checkable）：走设置页 setter → 既有显隐/落盘接线
         auto* float_action = menu->addAction(QObject::tr("悬浮速度窗"));
+        float_action->setIcon(
+            icons::themed(icons::Id::Bolt, icons::ColorRole::TextSecondary));
         float_action->setCheckable(true);
         float_action->setChecked(float_enabled);
         if (hooks.set_float_enabled) {
@@ -180,13 +193,15 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
     menu->addSeparator();
 
     auto* settings_action = menu->addAction(QObject::tr("设置"));
-    settings_action->setIcon(icons::themed(icons::Id::Settings));
+    settings_action->setIcon(
+        icons::themed(icons::Id::Settings, icons::ColorRole::TextSecondary));
     if (hooks.open_settings) {
         QObject::connect(settings_action, &QAction::triggered, hooks.open_settings);
     }
 
     auto* quit_action = menu->addAction(QCoreApplication::translate("falcon::desktop", kTrayQuitActionText));
-    quit_action->setIcon(icons::themed(icons::Id::X));
+    quit_action->setIcon(
+        icons::themed(icons::Id::X, icons::ColorRole::TextSecondary));
     if (hooks.quit) {
         QObject::connect(quit_action, &QAction::triggered, hooks.quit);
     }

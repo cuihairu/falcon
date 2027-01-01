@@ -229,9 +229,11 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
     QMenu* menu = falcon::desktop::build_tray_menu(nullptr, hooks, true, true);
     ASSERT_NE(menu, nullptr);
     EXPECT_EQ(menu->objectName(), QStringLiteral("trayMenu"));
-    EXPECT_GE(menu->minimumWidth(), 248);
+    EXPECT_GE(menu->minimumWidth(), 232);
     auto* brand_mark = menu->findChild<QLabel*>(QStringLiteral("trayMenuMark"));
     ASSERT_NE(brand_mark, nullptr);
+    const QPixmap mark_pixmap = brand_mark->pixmap(Qt::ReturnByValue);
+    EXPECT_EQ(mark_pixmap.size() / mark_pixmap.devicePixelRatioF(), QSize(16, 16));
     auto* header = menu->findChild<QLabel*>(QStringLiteral("trayMenuSummary"));
     ASSERT_NE(header, nullptr);
     EXPECT_TRUE(header->text().isEmpty());
@@ -239,10 +241,10 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
     EXPECT_EQ(header->text(), QStringLiteral("2 个任务 · 1.5 MB/s"));
 
     const QStringList expected = QStringList()
-        << QStringLiteral("显示 / 隐藏主界面")
-        << QStringLiteral("新建任务\tCtrl+N")
-        << QStringLiteral("全部暂停（2）")
-        << QStringLiteral("继续已暂停任务（1）")
+        << QStringLiteral("显示 / 隐藏主界面\t左键单击")
+        << QStringLiteral("新建下载\tCtrl N")
+        << QStringLiteral("全部暂停")
+        << QStringLiteral("继续已暂停任务")
         << QStringLiteral("展示传送码")
         << QStringLiteral("悬浮速度窗")
         << QStringLiteral("开机自动启动")
@@ -279,8 +281,9 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
         EXPECT_FALSE(items.at(i)->isCheckable()) << i;
     }
 
-    // 图标:主界面 mark + 新建任务/全部暂停/展示传送码/设置/退出在位
-    EXPECT_FALSE(items.at(1)->icon().isNull());
+    // Icons: the prototype leaves the show/hide row icon-free and renders
+    // secondary-tone icons on the other actions (including the bolt submenu).
+    EXPECT_TRUE(items.at(1)->icon().isNull());
     EXPECT_FALSE(items.at(2)->icon().isNull());
     EXPECT_FALSE(items.at(3)->icon().isNull());
     EXPECT_FALSE(items.at(4)->icon().isNull());

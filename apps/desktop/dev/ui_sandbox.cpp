@@ -279,7 +279,11 @@ int main(int argc, char** argv)
         anchor.move(20, 20);
         anchor.show();
         anchor.winId();
-        QMenu* menu = build_tray_menu(&anchor, TrayMenuHooks{}, true, true);
+        TrayMenuHooks hooks;
+        hooks.float_policy = []() { return 1; };
+        hooks.set_float_policy = [](int) {};
+        hooks.set_autostart = [](bool, QString*) { return true; };
+        QMenu* menu = build_tray_menu(&anchor, hooks, true, true);
         QTimer::singleShot(200, [&]() { menu->popup(QPoint(360, 120)); });
         QTimer::singleShot(700, [&]() {
             if (auto* screen = QGuiApplication::primaryScreen()) {
@@ -298,6 +302,25 @@ int main(int argc, char** argv)
                              class_name, static_cast<unsigned long>(style),
                              (style & CS_DROPSHADOW) != 0 ? 1 : 0);
 #endif
+            }
+            if (auto* submenu = menu->findChild<QMenu*>(QStringLiteral("trayMenuSub"))) {
+                submenu->popup(QPoint(360 + menu->width() - 8, 120 + 320));
+            }
+        });
+        QTimer::singleShot(1100, [&]() {
+            if (auto* screen = QGuiApplication::primaryScreen()) {
+                if (auto* submenu = menu->findChild<QMenu*>(QStringLiteral("trayMenuSub"))) {
+                    if (submenu->isVisible()) {
+                        const QRect rect = submenu->geometry().adjusted(-24, -24, 24, 24);
+                        screen->grabWindow(0, rect.x(), rect.y(), rect.width(), rect.height())
+                            .save(QDir(tray_out_dir)
+                                      .filePath(QStringLiteral("real-tray-submenu.png")));
+                        submenu->grab().save(QDir(tray_out_dir)
+                                                 .filePath(QStringLiteral(
+                                                     "real-tray-submenu-surface.png")));
+                    }
+                    submenu->close();
+                }
             }
             menu->close();
             delete menu;

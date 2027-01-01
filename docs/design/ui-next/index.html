@@ -1070,15 +1070,15 @@
                     <svg viewBox="0 0 32 32" aria-hidden="true"><use href="#win-downloading"/></svg>
                   </button>
                   <div class="tray-menu" id="winTrayMenu">
-                    <div class="tm-head"><b>Falcon</b><span role="status"></span></div>
+                    <div class="tm-head"><div class="tm-brand"><svg viewBox="0 0 1024 1024" aria-hidden="true"><use href="#i-falcon"/></svg><b>Falcon</b></div><span role="status"></span></div>
                     <div class="tm-item">显示 / 隐藏主界面<kbd>左键单击</kbd></div>
                     <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-plus"/></svg>新建下载<kbd>Ctrl N</kbd></div>
                     <button class="tm-item" id="winPause"><svg viewBox="0 0 24 24" class="ico"><use href="#i-pause"/></svg>全部暂停</button>
                     <button class="tm-item" id="winResume"><svg viewBox="0 0 24 24" class="ico"><use href="#i-play"/></svg>继续已暂停任务</button>
                     <div class="tm-sep"></div>
                     <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-qr"/></svg>展示传送码</div>
-                    <button class="tm-item tm-parent" aria-expanded="false" aria-controls="trayFloatOptions"><svg viewBox="0 0 24 24" class="ico"><use href="#i-bolt"/></svg>悬浮速度窗<span class="tm-arrow">›</span></button>
-                    <div class="tm-sub" id="trayFloatOptions" hidden>
+                    <button class="tm-item tm-parent" aria-expanded="true" aria-controls="trayFloatOptions"><svg viewBox="0 0 24 24" class="ico"><use href="#i-bolt"/></svg>悬浮速度窗<span class="tm-arrow">›</span></button>
+                    <div class="tm-sub" id="trayFloatOptions">
                       <button class="tm-item">永久关闭</button>
                       <button class="tm-item checked">总显示</button>
                       <button class="tm-item">仅下载时显示</button>

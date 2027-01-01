@@ -300,7 +300,7 @@ TEST(TrayMenuPreviewTest, SummaryAndPauseResumeActionsSyncWithState)
     EXPECT_EQ(summary->text(), QStringLiteral("2 个任务已暂停"));
     EXPECT_FALSE(pause_all->isEnabled());
     EXPECT_TRUE(resume->isEnabled());
-    EXPECT_TRUE(resume->text().contains(QStringLiteral("（2）")));
+    EXPECT_EQ(resume->text(), QStringLiteral("继续已暂停任务"));
 }
 
 }  // namespace

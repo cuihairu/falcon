@@ -159,9 +159,9 @@ void quit_window(falcon::desktop::MainWindow& window)
     MainWindowTestPeer::quit(window);
 }
 
-// UI-RD-002 差异 50: the prototype marks 「新建任务」 with Ctrl N (toolbar and
-// tray). The window action carries QKeySequence::New and opens the add-task
-// dialog; the tray item shows the same combination as its hint text.
+// The prototype marks the tray new-download entry with Ctrl N. The window
+// action carries QKeySequence::New and opens the add-task dialog; the tray
+// item shows the same shortcut as its right-aligned hint text.
 TEST(MainWindowFeatureFlags, NewTaskShortcutOpensAddDialogAndTrayShowsHint)
 {
     falcon::desktop::MainWindow window;
@@ -227,12 +227,12 @@ TEST(MainWindowFeatureFlags, NewTaskShortcutOpensAddDialogAndTrayShowsHint)
     QScopedPointer<QMenu> tray_menu(
         falcon::desktop::build_tray_menu(nullptr, falcon::desktop::TrayMenuHooks{}));
     for (auto* action : tray_menu->actions()) {
-        if (action->text().startsWith(QStringLiteral("新建任务"))
-            && action->text().endsWith(QStringLiteral("Ctrl+N"))) {
+        if (action->text().startsWith(QStringLiteral("新建下载"))
+            && action->text().endsWith(QStringLiteral("Ctrl N"))) {
             hint = true;
         }
     }
-    EXPECT_TRUE(hint) << "托盘「新建任务」须展示 Ctrl+N 提示";
+    EXPECT_TRUE(hint) << "托盘「新建下载」须展示 Ctrl N 提示";
 
     quit_window(window);
 }

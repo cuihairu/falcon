@@ -709,7 +709,8 @@ TEST_F(CrossDevicePageTest, SyncTogglesAreSwitchButtonsAndPersistChanges)
             sync_boxes << box;
         }
     }
-    EXPECT_EQ(sync_boxes.size(), 6);
+    // UI-RD-002/CONN converged sync rows to the three download-scoped items.
+    EXPECT_EQ(sync_boxes.size(), 3);
     for (auto* box : sync_boxes) {
         EXPECT_NE(dynamic_cast<ui::SwitchButton*>(box), nullptr) << box->property("falcon_sync_key").toString().toStdString();
     }
