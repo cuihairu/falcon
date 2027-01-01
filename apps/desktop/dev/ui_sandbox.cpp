@@ -37,6 +37,8 @@
  *   falcon-ui-sandbox --real-menu [output_dir] Capture a real native QMenu
  *     popup on a desktop platform (QT_QPA_PLATFORM=windows) to inspect
  *     rounded corners and shadow outside offscreen renders.
+ *   falcon-ui-sandbox --real-tray-menu [output_dir] Capture the real native
+ *     tray context menu popup to inspect its rounded surface and shadow.
  *
  * @author Falcon Team
  * @date 2026-09-17
@@ -52,6 +54,10 @@
 #include <QScreen>
 #include <QTableWidget>
 #include <QTimer>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 int main(int argc, char** argv)
 {
@@ -94,6 +100,7 @@ int main(int argc, char** argv)
     bool login_flow_mode = false;
     bool ctx_menus_mode = false;
     bool real_menu_mode = false;
+    bool real_tray_menu_mode = false;
     bool airdrop_mode = false;
     bool cross_device_mode = false;
     bool friends_mode = false;
@@ -164,6 +171,10 @@ int main(int argc, char** argv)
         real_menu_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_real_menu_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--real-tray-menu") == 0) {
+        real_tray_menu_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_real_tray_menu_shots");
     } else if (argc > 1 && qstrcmp(argv[1], "--airdrop") == 0) {
         airdrop_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -254,6 +265,46 @@ int main(int argc, char** argv)
     }
 
     ThemeManager theme;
+
+    // Capture the real native tray context menu on a desktop platform so its
+    // rounded surface and shadow can be inspected outside offscreen renders.
+    if (real_tray_menu_mode) {
+        theme.set_theme(ThemeType::Light);
+        const QString tray_out_dir = out_dir;
+        QDir().mkpath(tray_out_dir);
+        // Keep an active native parent away from the popup region so Windows
+        // grants foreground rights to the tray menu without overlapping it.
+        QWidget anchor;
+        anchor.setFixedSize(240, 120);
+        anchor.move(20, 20);
+        anchor.show();
+        anchor.winId();
+        QMenu* menu = build_tray_menu(&anchor, TrayMenuHooks{}, true, true);
+        QTimer::singleShot(200, [&]() { menu->popup(QPoint(360, 120)); });
+        QTimer::singleShot(700, [&]() {
+            if (auto* screen = QGuiApplication::primaryScreen()) {
+                const QRect rect = menu->geometry().adjusted(-24, -24, 24, 24);
+                screen->grabWindow(0, rect.x(), rect.y(), rect.width(), rect.height())
+                    .save(QDir(tray_out_dir).filePath(QStringLiteral("real-tray-menu.png")));
+                menu->grab().save(
+                    QDir(tray_out_dir).filePath(QStringLiteral("real-tray-menu-surface.png")));
+#ifdef Q_OS_WIN
+                const auto hwnd = reinterpret_cast<HWND>(menu->winId());
+                wchar_t class_name[128] = {};
+                GetClassNameW(hwnd, class_name, 128);
+                const auto style = GetClassLongPtrW(hwnd, GCL_STYLE);
+                std::fprintf(stderr,
+                             "tray menu class=%ls style=0x%lx dropshadow=%d\n",
+                             class_name, static_cast<unsigned long>(style),
+                             (style & CS_DROPSHADOW) != 0 ? 1 : 0);
+#endif
+            }
+            menu->close();
+            delete menu;
+            QApplication::quit();
+        });
+        return app.exec();
+    }
 
     // --settings-shots <目录>：逐个设置分组截图（行式布局/分隔线/分段器底纹验收）
     if (argc > 1 && qstrcmp(argv[1], "--settings-shots") == 0) {

@@ -21,6 +21,7 @@
 #include "utils/status_style.hpp"
 #include "widgets/proto_widgets.hpp"
 #include "widgets/speed_float_widget.hpp"
+#include "widgets/tray_menu.hpp"
 #include "widgets/status_bar.hpp"
 #include "utils/ui_fonts.hpp"
 #include <QWindow>
@@ -1114,6 +1115,66 @@ TEST_F(ThemeManagerTest, ContextMenuPopupHasRoundedRulesWithoutSquareShadow)
 #endif
     submenu->close();
     menu.close();
+}
+
+TEST_F(ThemeManagerTest, TrayMenuPopupHasRoundedRulesWithoutSquareShadow)
+{
+    manager_->apply_stylesheet();
+    for (const auto theme : {ThemeType::Light, ThemeType::Dark}) {
+        const QString qss = manager_->stylesheet(theme);
+        const int tray_start = qss.indexOf(QStringLiteral("QMenu#trayMenu {"));
+        ASSERT_NE(tray_start, -1);
+        const int tray_end = qss.indexOf(QLatin1Char('}'), tray_start);
+        ASSERT_NE(tray_end, -1);
+        EXPECT_FALSE(qss.mid(tray_start, tray_end - tray_start)
+                         .contains(QStringLiteral("border-radius")));
+        const int header_start = qss.indexOf(QStringLiteral("QWidget#trayMenuHeader {"));
+        ASSERT_NE(header_start, -1);
+        const int header_end = qss.indexOf(QLatin1Char('}'), header_start);
+        ASSERT_NE(header_end, -1);
+        EXPECT_TRUE(qss.mid(header_start, header_end - header_start)
+                        .contains(QStringLiteral("background: transparent;")));
+    }
+
+    QWidget parent;
+    TrayMenuHooks hooks;
+    hooks.set_float_policy = [](int) {};
+    QMenu* menu = build_tray_menu(&parent, hooks, true, true);
+    ASSERT_NE(menu, nullptr);
+    EXPECT_EQ(menu->objectName(), QStringLiteral("trayMenu"));
+    EXPECT_TRUE(ComboPopupStyle::is_menu_popup(menu));
+    const auto submenus = menu->findChildren<QMenu*>();
+    ASSERT_FALSE(submenus.isEmpty());
+    for (auto* submenu : submenus) {
+        EXPECT_TRUE(ComboPopupStyle::is_menu_popup(submenu));
+    }
+
+    menu->popup(QPoint(40, 40));
+    QEventLoop loop;
+    QTimer::singleShot(150, &loop, &QEventLoop::quit);
+    loop.exec();
+    // Translucency would expose gray corner backing outside the rounded QSS
+    // surface; only the rectangular native shadow is removed.
+    EXPECT_FALSE(menu->testAttribute(Qt::WA_TranslucentBackground));
+#ifdef Q_OS_WIN
+    const auto hwnd = reinterpret_cast<HWND>(menu->winId());
+    EXPECT_EQ(GetClassLongPtrW(hwnd, GCL_STYLE) & CS_DROPSHADOW, 0L)
+        << "tray menu must not carry a rectangular native shadow outside its rounded surface";
+#endif
+    auto* submenu = submenus.first();
+    submenu->popup(QPoint(260, 40));
+    QEventLoop sub_loop;
+    QTimer::singleShot(150, &sub_loop, &QEventLoop::quit);
+    sub_loop.exec();
+    EXPECT_FALSE(submenu->testAttribute(Qt::WA_TranslucentBackground));
+#ifdef Q_OS_WIN
+    const auto sub_hwnd = reinterpret_cast<HWND>(submenu->winId());
+    EXPECT_EQ(GetClassLongPtrW(sub_hwnd, GCL_STYLE) & CS_DROPSHADOW, 0L)
+        << "tray submenu must not carry a rectangular native shadow either";
+#endif
+    submenu->close();
+    menu->close();
+    delete menu;
 }
 
 TEST_F(ThemeManagerTest, StatusBarActionsHaveSymmetricVerticalClearance)

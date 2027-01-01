@@ -511,6 +511,7 @@ add_executable(falcon_desktop_theme_tests
     ../src/utils/theme_manager.cpp
     ../src/widgets/speed_float_widget.cpp
     ../src/widgets/status_bar.cpp
+    ../src/widgets/tray_menu.cpp
     ../resources.qrc
 )
 
