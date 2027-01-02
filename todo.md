@@ -200,10 +200,11 @@
 
 ## 片库与元数据刮削
 
-[片库设计与兼容约定](docs/design/media-library.zh.md) · [交互原型](docs/design/ui-next/index.html?screen=cinema)。[MLIB-001 至 004、006 验收记录](features.md)已归档。本地索引与界面已验收，在线功能独立授权。
+[片库设计与兼容约定](docs/design/media-library.zh.md) · [手机端访问片库方案审核](docs/design/mobile-media-library.zh.md) · [交互原型](docs/design/ui-next/index.html?screen=cinema)。[MLIB-001 至 004、006 验收记录](features.md)已归档。本地索引与界面已验收，在线功能独立授权。
 
 - [ ] MLIB-005 [P0] 【blocked：首个真实服务需使用者授权的访问凭据】Qt 已接入 TMDB。MediaLookupTest 已验证默认关闭、分库授权、撤权中断、迟到隔离、手动消歧、自动匹配、锁定、图片请求与限流，Windows 凭据读写删除通过。剩余为用户授权后实测真实电影、剧集和图片。
 - [ ] MLIB-007 [P1] 【deferred：依赖 DLX-007 订阅及 DLX-009 成品轨道信息】字幕、播放进度及缺集订阅。对接 DLX-007、009，验证播放器不回传时的降级及重复建单防护。
+- [ ] MLIB-008 [P2] 【deferred：手机端访问片库向后安排，先完成桌面片库验证（MLIB-005）】手机端只读片库、触发在线匹配与播放/取回。设计边界见 [手机端调用片库](docs/design/mobile-media-library.zh.md)：TMDB 凭据只留执行设备、手机只持配对能力；前置 M0 受限会话与桌面侧会话签发。
 
 ## 媒体与内容分发规划
 
