@@ -124,3 +124,32 @@ TEST(ConnectsPermissionTest, GroupRemovalRevokesEffectivePermission) {
     ASSERT_TRUE(hub.group().set_online(bob, true));
     EXPECT_FALSE(hub.authorize(alice, bob, connects::Capability::kFileTransfer));
 }
+
+TEST(ConnectsPermissionTest, InvalidKindVersionAndIssuerAreRejected) {
+    const std::vector<connects::DeviceIdentity> ids = {
+        make_identity(), make_identity()};
+    connects::PermissionHub hub(ids);
+    const auto& alice = ids[0].public_key;
+    const auto& bob = ids[1].public_key;
+    const auto invalid_kind = static_cast<connects::PermissionRecordKind>(99);
+
+    connects::PermissionRecord record;
+    EXPECT_FALSE(connects::make_permission_record(
+        ids[0], invalid_kind, bob, connects::Capability::kFileTransfer, 1, record));
+    EXPECT_FALSE(connects::verify_permission_record(record));
+
+    connects::PermissionRecord grant;
+    ASSERT_TRUE(hub.grant(alice, bob, connects::Capability::kFileTransfer, grant));
+    auto bad_version = grant;
+    bad_version.version += 1;
+    EXPECT_FALSE(connects::verify_permission_record(bad_version));
+    auto bad_kind = grant;
+    bad_kind.kind = invalid_kind;
+    EXPECT_FALSE(connects::verify_permission_record(bad_kind));
+
+    connects::GroupPublicKey stranger{};
+    stranger.fill(0x7f);
+    connects::PermissionRecord denied;
+    EXPECT_FALSE(hub.grant(stranger, bob, connects::Capability::kFileTransfer, denied));
+    EXPECT_FALSE(hub.grant(alice, bob, connects::Capability::kNone, denied));
+}

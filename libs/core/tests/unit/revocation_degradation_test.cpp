@@ -274,5 +274,43 @@ TEST(RevocationDegradationTest, ChannelNamesAndInvalidTenantRevocation) {
     EXPECT_EQ(error, "invalid_revocation");
 }
 
+TEST(RevocationDegradationTest, NonMatchingRevocationKindsFallThrough) {
+    ContentAuthorizationService auth;
+    RevocationDegradationController controller(auth);
+    std::string error;
+    setup(auth, controller, error);
+
+    ContentGrant other_grant;
+    other_grant.scope = kScope;
+    other_grant.content_id = "other-content";
+    other_grant.digest_hex = kDigest;
+    other_grant.action = ContentAccessAction::Read;
+    other_grant.granted_at_epoch = 500;
+    other_grant.expires_at_epoch = 5000;
+    other_grant.granted_by = "policy";
+    other_grant.revision = 1;
+    ASSERT_TRUE(auth.grant_action(other_grant, error)) << error;
+    ASSERT_TRUE(controller.revoke_action(kScope, "other-content",
+                                         ContentAccessAction::Read,
+                                         "admin", "other", 1100, error)) << error;
+    DeviceRecord other_device;
+    other_device.device_id = "other-device";
+    other_device.tenant_id = "tenant-a";
+    other_device.app_id = "app-1";
+    other_device.credential_fingerprint = kFingerprint;
+    other_device.allowed_scopes = {"download"};
+    other_device.registered_at_epoch = 100;
+    ASSERT_TRUE(auth.register_device(other_device, "admin", error)) << error;
+    ASSERT_TRUE(controller.revoke_device("other-device", "security", "lost",
+                                         1100, error)) << error;
+    ASSERT_TRUE(controller.revoke_tenant("other-tenant", "admin", "offboarded",
+                                         1100, error)) << error;
+
+    auto intent = make_managed("non-matching-revocations");
+    intent.grant = sign_read("non-matching-revocations", 1150);
+    const auto decision = controller.submit(intent);
+    EXPECT_TRUE(decision.allowed) << decision.reason_code;
+}
+
 } // namespace
 } // namespace falcon
