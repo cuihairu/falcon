@@ -595,12 +595,18 @@ jobs:
             ${{ github.workspace }}/build-coverage/coverage-other.xml
           if-no-files-found: ignore
 
-      - name: Upload core/SDK coverage to Codecov
+      # gcovr leaves thousands of raw .gcov files (system headers, vcpkg
+      # headers, tests, desktop) in the tree. Codecov's CLI auto-discovers
+      # them alongside coverage.xml unless search is disabled, which dilutes
+      # the denominator with out-of-scope lines. Upload only the two gated
+      # Cobertura XML reports.
+      - name: Upload core-sdk coverage to Codecov
         timeout-minutes: 3
         uses: codecov/codecov-action@v7.2.0
         with:
           files: ${{ github.workspace }}/build-coverage/coverage-core-sdk.xml
           flags: core-sdk
+          disable_search: true
           fail_ci_if_error: false
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -611,6 +617,7 @@ jobs:
         with:
           files: ${{ github.workspace }}/build-coverage/coverage-other.xml
           flags: other
+          disable_search: true
           fail_ci_if_error: false
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

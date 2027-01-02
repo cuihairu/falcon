@@ -109,8 +109,11 @@ def check(codecov: str, workflow: str, claude_md: str) -> list[str]:
     if "--filter '../apps/daemon/'" not in other_cmd:
         errors.append("CI other gcovr must cover apps/daemon")
     for flag in ("core-sdk", "other"):
-        if f"flags: {flag}" not in workflow:
+        upload = workflow_step(workflow, f"Upload {flag} coverage to Codecov")
+        if f"flags: {flag}" not in upload:
             errors.append(f"CI must upload a Codecov report with flags: {flag}")
+        if "disable_search: true" not in upload:
+            errors.append("CI Codecov upload must set disable_search: true to avoid raw .gcov dilution")
 
     if f"{CORE_FLOOR}%" not in claude_md or f"{OTHER_FLOOR}%" not in claude_md:
         errors.append("CLAUDE.md must document the 98% / 80% coverage policy")
@@ -174,14 +177,18 @@ def self_test() -> None:
         "        run: |\n"
         "          gcovr --filter '../libs/' --fail-under-line 98 -o core.xml\n"
         "          gcovr --filter '../apps/daemon/' --fail-under-line 80 -o other.xml\n"
-        "      - name: Upload core\n"
+        "      - name: Upload core-sdk coverage to Codecov\n"
         "        with:\n"
         "          flags: core-sdk\n"
-        "      - name: Upload other\n"
+        "          disable_search: true\n"
+        "      - name: Upload other coverage to Codecov\n"
         "        with:\n"
         "          flags: other\n"
+        "          disable_search: true\n"
     )
     assert not check(sample, wf, "core 98%, other 80%")
+    assert check(sample, wf.replace("disable_search: true", "disable_search: false"),
+                 "core 98%, other 80%")
     assert check(sample.replace("target: 98%", "target: 97%"), wf,
                  "core 98%, other 80%")
     assert check(sample, wf.replace("--fail-under-line 98", "--fail-under-line 90"),
