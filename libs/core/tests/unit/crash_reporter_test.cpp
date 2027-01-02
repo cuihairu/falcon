@@ -264,15 +264,22 @@ TEST(CrashReporterTest, PosixReportSerializerSanitizesNameAndWritesFrames) {
     ASSERT_TRUE(falcon::install_crash_reporter(config, &error)) << error;
 
     // Report filenames include a second-resolution timestamp and pid; use
-    // distinct sanitized process names so both reports are deterministic.
-    falcon::detail::write_posix_crash_report_for_test(SIGABRT);
-    falcon::shutdown_crash_reporter();
-    config.process_name = "falcon/second:name";
-    ASSERT_TRUE(falcon::install_crash_reporter(config, &error)) << error;
-    falcon::detail::write_posix_crash_report_for_test(SIGSEGV);
+    // distinct sanitized process names so every report is deterministic.
+    const int signals[] = {SIGABRT, SIGSEGV, SIGILL, SIGFPE, SIGBUS, 99};
+    const char* names[] = {"falcon/probe:name", "falcon/second:name",
+                           "falcon/third:name", "falcon/fourth:name",
+                           "falcon/fifth:name", "falcon/sixth:name"};
+    for (std::size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); ++i) {
+        if (i > 0) {
+            falcon::shutdown_crash_reporter();
+            config.process_name = names[i];
+            ASSERT_TRUE(falcon::install_crash_reporter(config, &error)) << error;
+        }
+        falcon::detail::write_posix_crash_report_for_test(signals[i]);
+    }
 
     const auto reports = dumps_in(dir);
-    ASSERT_EQ(reports.size(), 2u);
+    ASSERT_EQ(reports.size(), sizeof(signals) / sizeof(signals[0]));
     for (const auto& report : reports) {
         std::ifstream input(report);
         ASSERT_TRUE(input.good());
@@ -306,6 +313,25 @@ TEST(CrashReporterTest, PosixInstallRejectsEmptyProcessName) {
     falcon::shutdown_crash_reporter();
     std::error_code ec;
     fs::remove_all(dir, ec);
+}
+
+TEST(CrashReporterTest, PosixInstallRejectsUnusableReportDirectory) {
+    const auto blocker = fs::temp_directory_path() /
+        ("falcon-posix-file-dir-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    {
+        std::ofstream out(blocker, std::ios::binary);
+        out << "occupy";
+    }
+    falcon::CrashReporterConfig config;
+    config.report_directory = blocker;
+    config.process_name = "falcon-blocked";
+    std::string error;
+    EXPECT_FALSE(falcon::install_crash_reporter(config, &error));
+    EXPECT_NE(error.find("cannot create crash report directory"), std::string::npos);
+    falcon::shutdown_crash_reporter();
+    std::error_code ec;
+    fs::remove(blocker, ec);
 }
 
 TEST(CrashReporterTest, PosixSignalHandlerWritesReportAndExits) {

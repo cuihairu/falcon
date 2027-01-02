@@ -232,3 +232,40 @@ TEST(ConnectsNatTest, RelayFallbackWorksOverBoundDeviceChannel) {
     EXPECT_EQ(receive_calls, 1);
     EXPECT_EQ(received, payload());
 }
+
+TEST(ConnectsNatTest, MissingSendersAndFailedRelaySendReportFailure) {
+    const connects::TransportEndpoint direct_no_send{
+        connects::TransportKind::kDirect, "direct:no-sender",
+        [] { return connects::ProbeResult{true, "direct reachable"}; },
+        nullptr,
+    };
+    const connects::TransportEndpoint relay_no_send{
+        connects::TransportKind::kRelay, "relay:no-sender",
+        [] { return connects::ProbeResult{true, "relay reachable"}; },
+        nullptr,
+    };
+    connects::NatFallbackConnector missing_direct(direct_no_send, relay_no_send);
+    const auto direct_result = missing_direct.send_once(payload());
+    EXPECT_FALSE(direct_result.delivered);
+    EXPECT_NE(direct_result.reason.find("direct route selected"), std::string::npos);
+
+    const connects::TransportEndpoint direct_blocked{
+        connects::TransportKind::kDirect, "direct:blocked",
+        [] { return connects::ProbeResult{false, "NAT blocked"}; },
+        nullptr,
+    };
+    connects::NatFallbackConnector missing_relay(direct_blocked, relay_no_send);
+    const auto relay_result = missing_relay.send_once(payload());
+    EXPECT_FALSE(relay_result.delivered);
+    EXPECT_NE(relay_result.reason.find("relay route selected"), std::string::npos);
+
+    const connects::TransportEndpoint relay_failing{
+        connects::TransportKind::kRelay, "relay:failing",
+        [] { return connects::ProbeResult{true, "relay reachable"}; },
+        [](const std::vector<std::uint8_t>&) { return false; },
+    };
+    connects::NatFallbackConnector failing_relay(direct_blocked, relay_failing);
+    const auto failed_result = failing_relay.send_once(payload());
+    EXPECT_FALSE(failed_result.delivered);
+    EXPECT_NE(failed_result.reason.find("relay send failed"), std::string::npos);
+}

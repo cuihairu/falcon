@@ -47,6 +47,7 @@ endfunction()
 # Core unit tests (links only falcon_core)
 # ============================================================================
 add_executable(falcon_core_tests
+    unit/remove_output_file_test.cpp
     unit/download_options_test.cpp
     unit/instance_config_test.cpp
     unit/capability_query_test.cpp
