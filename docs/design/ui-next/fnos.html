@@ -12,6 +12,7 @@
   <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M3 16v3q0 2 2 2h14q2 0 2-2v-3"/></symbol>
   <symbol id="history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l3 2"/></symbol>
   <symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6ZM8 12l3 3 5-6"/></symbol>
   <symbol id="devices" viewBox="0 0 24 24"><rect x="2" y="4" width="14" height="11" rx="2"/><path d="M9 15v4m-4 0h7"/><rect x="15" y="9" width="7" height="12" rx="1.5" fill="var(--paper)"/><path d="M18 18h1"/></symbol>
   <symbol id="guide" viewBox="0 0 24 24"><path d="M5 19V5q0-2 2-2h12v14H7a2 2 0 1 0 0 4h12m-1-4v4M9 8h6m-6 4h4"/></symbol>
   <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
@@ -53,6 +54,7 @@
           <button data-page="tasks"><svg><use href="#download"/></svg>下载任务<span id="total" class="push"></span></button>
           <button data-page="records"><svg><use href="#history"/></svg>历史记录</button>
           <button data-page="files"><svg><use href="#folder"/></svg>文件浏览</button>
+          <button data-page="my-space"><svg><use href="#shield"/></svg>我的空间</button>
           <button data-page="pair"><svg><use href="#devices"/></svg>设备配对</button>
         </nav>
         <div class="machine">
@@ -88,6 +90,43 @@
           <div class="flex" id="crumbs" aria-label="当前目录"></div>
           <div id="entries"></div>
           <p class="note" id="fileNote" role="status"></p>
+        </section>
+        <section id="my-space" hidden>
+          <div class="flex heading"><h1>我的空间</h1><span id="vaultStatus"></span>
+            <button class="action push" id="vaultPause">暂停接收</button>
+          </div>
+          <div class="vault-summary">
+            <svg aria-hidden="true"><use href="#nas"/></svg>
+            <div>
+              <div class="flex"><h2>书房 NAS</h2><small>仅保管密文</small></div>
+              <div class="vault-size"><strong>86.4</strong> GB / <span id="vaultLimit">256 GB</span></div>
+              <progress id="vaultUsage" value="86.4" max="256" aria-label="空间副本占用"></progress>
+              <small>专用目录 /volume1/Falcon · 存储池可用 1.8 TB</small>
+            </div>
+          </div>
+          <div class="vault-row">
+            <div><h2>接收上限</h2><p>额度用尽时停止接收，已有副本继续保留。</p></div>
+            <label><select id="vaultQuota" aria-label="接收上限">
+              <option value="86.4">86.4 GB · 模拟已满</option><option value="128">128 GB</option>
+              <option value="256" selected>256 GB</option><option value="512">512 GB</option>
+            </select></label>
+          </div>
+          <div class="vault-row">
+            <div><h2>磁盘阵列</h2><p id="vaultDiskNote"></p></div>
+            <label><select id="vaultDisk" aria-label="模拟阵列状态">
+              <option value="ok">RAID 5 · 正常</option><option value="degraded">RAID 5 · 降级</option>
+              <option value="unknown">无法探测</option>
+            </select></label>
+          </div>
+          <div class="vault-row">
+            <div><h2>密文校验</h2><p id="vaultObjects"></p>
+              <label class="flex"><input type="checkbox" id="vaultFault">模拟 1 项校验失败</label>
+            </div>
+            <div class="flex"><button class="action" id="vaultVerify">重新校验</button>
+              <button class="action primary" hidden id="vaultRepair">请求修复</button></div>
+          </div>
+          <p id="vaultNotice" role="status"></p>
+          <p class="note">此节点只保管加密内容和清单，无法查看原图、文件名或相册。请在获授权的电脑或手机上恢复原件。</p>
         </section>
         <section id="pair" hidden>
           <div class="flex heading"><h1>设备配对</h1><button class="action primary push" id="startPair">＋ 配对设备</button></div>

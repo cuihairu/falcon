@@ -121,6 +121,19 @@ form input:not([type=checkbox]) { display:block; width:100%; margin:6px 0; paddi
   .grid { gap:12px; padding-inline:6px; grid-template-columns:minmax(135px,1.5fr) minmax(92px,1fr) 76px 128px; }
   .file { gap:8px; }
 }
+#vaultStatus {color:var(--positive);font-weight:600;font-size:13px}
+#vaultStatus.attention {color:var(--alert)}
+.vault-summary {display:grid;grid-template-columns:100px 1fr;align-items:center;gap:24px;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:20px 24px}
+.vault-summary>svg {width:100px;height:84px}
+.vault-summary small {font-size:13px}
+.vault-summary progress {width:100%;display:block;accent-color:var(--accent);height:13px;margin-bottom:6px}
+.vault-size {margin-top:6px;font-size:14px;color:var(--muted)}
+.vault-size strong {font-size:26px;color:var(--ink)}
+.vault-row {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:18px 0;border-bottom:1px solid var(--line)}
+.vault-row p,.vault-row label {color:var(--muted);font-size:13px;margin-top:4px}
+.vault-row select {color:var(--ink)}
+.vault-row:has(#vaultDisk option[value=degraded]:checked) p {color:var(--alert)}
+#vaultNotice:not(:empty) {background:var(--tint);padding:12px;border-radius:8px;margin-top:16px}
 @media(max-width:900px) {
   .layout { display:block; min-height:0; }
   .content { padding:18px; }
@@ -138,7 +151,12 @@ form input:not([type=checkbox]) { display:block; width:100%; margin:6px 0; paddi
   .review strong { width:100%; }
   .review button { margin-left:auto; }
   nav { display:contents; }
-  aside { display:grid; grid-template-columns:repeat(5,1fr); }
+  aside { display:grid; grid-template-columns:repeat(3,1fr); }
+  .vault-summary {grid-template-columns:56px minmax(0,1fr);gap:12px;padding:14px}
+  .vault-summary>svg {width:56px;height:52px}
+  .vault-summary small {font-size:12px}
+  .vault-row {padding:14px 0}
+  .vault-row .flex {flex-wrap:wrap}
   aside { padding:6px; gap:2px; }
   .window:not(.online) aside { display:none; }
   aside button { padding:9px 5px; font-size:13px; justify-content:center; white-space:nowrap; }

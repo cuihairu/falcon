@@ -497,6 +497,8 @@ body {
 /* The top-bar primary action sits beside the global search field; keep it
    compact so it does not dominate the 56px header. */
 #newBtn {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 5px 11px;
   font-size: 12px;
   border-radius: 7px;

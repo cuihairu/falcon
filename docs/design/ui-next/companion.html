@@ -2,37 +2,58 @@
 <html lang="zh-CN" data-theme="warm" data-mode="light">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Falcon · Android 伴侣原型</title>
+<title>Falcon · 手机伴侣原型（iOS / Android / 鸿蒙）</title>
 <link rel="stylesheet" href="styles.css">
 <style>
-body{display:grid;place-items:center;background:var(--control-bg);overflow:auto;margin:0;font-size:15px}
+body{display:grid;place-items:center;background:var(--control-bg);color:var(--text);overflow:auto;margin:0;font-size:15px}
 main{width:min(100vw,410px);height:min(100dvh,790px);display:flex;flex-direction:column;background:var(--window);border-radius:24px;overflow:hidden;box-shadow:var(--shadow)}
 header,nav,article,.line{display:flex;align-items:center;gap:10px}
 header{padding:20px 18px 8px}
 header small,.line span{margin-left:auto}
+header small{min-width:0;text-align:right;flex-shrink:1}
 small,p{font-size:13px;color:var(--text-2);line-height:1.6}
 section{padding:14px 18px;flex:1;overflow:auto}
-h1{font-size:24px;margin-bottom:18px}
+h1{font-size:24px;margin-bottom:14px}
 article{display:grid;padding:16px;margin-bottom:14px;border-radius:18px;background:var(--card);border:1px solid var(--divider);overflow-wrap:anywhere}
 input,select,button{font:inherit;color:inherit;min-width:0;cursor:pointer;border:none}
 label{display:grid;gap:6px;font-size:13px}
 input:not([type=checkbox]),select,button{width:100%;background:var(--window);border-radius:12px;padding:0 12px;height:46px;font-size:15px}
 button{font-weight:600;color:var(--accent)}
 button.primary{background:var(--accent);color:var(--accent-text)}
-nav{padding:10px 14px 16px;background:var(--card)}
+button.sm{width:auto;height:30px;padding:0 10px;border-radius:8px;font-size:12px;background:var(--accent-soft);color:var(--accent)}
+button.ghost{background:var(--window);color:var(--text-2);border:1px solid var(--divider)}
+button[disabled]{opacity:.45;cursor:not-allowed}
+nav{padding:10px 14px 16px;background:var(--card);flex:none}
 nav button{background:none;color:var(--text-2)}
 nav button[aria-pressed=true],#status:not(:empty){color:var(--accent);background:var(--accent-soft)}
-#status:not(:empty){padding:12px;border-radius:10px}
+#status:not(:empty){padding:12px;border-radius:10px;margin-bottom:12px}
 #status:empty{display:none}
+#toast:not(:empty){display:block;margin:0 18px 8px;padding:9px 12px;border-radius:10px;background:var(--accent-soft);color:var(--accent);font-size:12px;line-height:1.5}
+#toast:empty{display:none}
 progress{width:100%;height:10px;accent-color:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chips button{width:auto;height:30px;padding:0 11px;border-radius:999px;font-size:12px;background:var(--window);color:var(--text-2);border:1px solid var(--divider)}
+.chips button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+.hint{font-size:12px;color:var(--text-disabled);margin:12px 0}
+.lib-row{display:grid;grid-template-columns:auto 1fr;gap:10px;padding:12px 0;border-bottom:1px solid var(--divider)}
+.lib-row:last-child{border-bottom:0}
+.ext{align-self:start;min-width:40px;text-align:center;padding:5px 4px;border-radius:7px;background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:700}
+.lib-meta{font-size:12px;color:var(--text-2);line-height:1.5;margin:3px 0 7px;overflow-wrap:anywhere}
+.lib-actions{display:flex;flex-wrap:wrap;gap:6px}
+.lib-star{padding:0 8px;font-size:14px}
+.summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-2);margin:0 0 10px}
+.empty{padding:24px 12px;text-align:center;color:var(--text-disabled);font-size:13px}
+a{color:var(--accent);font-size:14px}
 @media(max-width:420px){main{border-radius:0}}
 </style>
+<link rel="stylesheet" href="space.css">
 <main>
-<header><img src="falcon.svg" width="24" alt=""><strong>Falcon</strong><small>手机伴侣 · 离线演示</small></header>
+<header><button id="phoneSpaceBack" hidden>‹ 返回资源</button><img src="falcon.svg" width="24" alt=""><strong>Falcon</strong><small id="platformLabel">手机伴侣 · 三端共用</small></header>
+<div id="toast" role="status"></div>
 <section>
 <h1>下载任务</h1>
 <article>
-<div class="line"><b>来自浏览器的分享</b><span id="request">#301</span></div>
+<div class="line"><b>来自系统的分享</b><span id="request">#301</span></div>
 <label>下载链接<input id="link" value="https://example.org/Ubuntu.iso" type="url"></label>
 <label>执行设备<select id="device"><option>书房 NAS</option><option>工作电脑</option></select></label>
 <label>保存目录<select id="directory"></select></label>
@@ -45,32 +66,103 @@ progress{width:100%;height:10px;accent-color:var(--accent)}
 </div>
 </section>
 <section hidden>
+<div id="phoneLibrary">
+<h1>我的资源</h1>
+<div class="ms-shortcuts">
+  <button id="openSpace">我的空间</button><button id="openPhotos">照片与视频</button>
+</div>
+<input id="libSearch" type="search" placeholder="搜索文件名、来源或设备">
+<div class="chips" id="libSources" aria-label="资源来源">
+  <button data-source="local" aria-pressed="true">本机已完成</button>
+  <button data-source="cinema" aria-pressed="true">片库海报墙</button>
+  <button data-source="cloud" aria-pressed="false">云盘空间</button>
+  <button data-source="devices" aria-pressed="true">存储节点</button>
+</div>
+<div class="chips" id="libCats" aria-label="按类型筛选">
+  <button data-cat="全部" aria-pressed="true">全部</button>
+  <button data-cat="影音" aria-pressed="false">影音</button>
+  <button data-cat="音乐" aria-pressed="false">音乐</button>
+  <button data-cat="软件" aria-pressed="false">软件</button>
+  <button data-cat="图片" aria-pressed="false">图片</button>
+  <button data-cat="压缩包" aria-pressed="false">压缩包</button>
+</div>
+<p class="summary" id="libSummary"></p>
+<div id="libRows"></div>
+<p class="hint">按来源与类型浏览跨设备轻量索引，不复制文件本体；「取回本机」按需下发下载任务，设备离线时不可用。</p>
+</div>
+<div class="ms ms-phone" id="mySpace" hidden></div>
+<div class="ms ms-phone" id="spacePhotos" hidden></div>
+</section>
+<section hidden>
 <h1>我的设备</h1>
-<article><b>书房 NAS</b><small>可用 1.8 TB · 局域网</small><label class="line"><input id="online" type="checkbox" checked>模拟设备在线</label></article>
-<article><b>工作电脑</b><small>在线 · 可用 128 GB</small></article>
-<p>设备离线时保留未送达的请求。恢复在线后，可在任务页手动重试。</p>
+<article><b>书房 NAS</b><small>可用 1.8 TB · 局域网</small><label class="line"><input id="online" type="checkbox" checked>模拟设备在线</label><button class="sm" data-browse="书房 NAS">浏览该设备资源</button></article>
+<article><b>工作电脑</b><small>可用 128 GB · 家中</small><label class="line"><input id="pcOnline" type="checkbox">模拟设备在线</label><button class="sm" data-browse="工作电脑">浏览该设备资源</button></article>
+<p>设备离线时保留未送达的请求。恢复在线后，可在任务页手动重试；资源页仍可查看已索引的文件。</p>
 </section>
 <section hidden>
 <h1>设置</h1>
-<article><label class="line"><input id="dark" type="checkbox">深色模式</label><a href="index.html">返回桌面原型</a></article>
-<p>使用模拟分享数据。刷新页面后重置任务和设备状态。</p>
+<article>
+<label>目标平台<select id="platform"><option value="Android">Android 伴侣</option><option value="iOS">iOS 伴侣</option><option value="HarmonyOS">鸿蒙伴侣</option></select></label>
+<p id="platformHint"></p>
+<label class="line"><input id="dark" type="checkbox">深色模式</label>
+<a href="index.html">返回桌面原型</a>
+</article>
+<p>本页是 iOS、Android 与 HarmonyOS 共用的交互原型；系统分享入口、后台执行与沙箱能力由各平台宿主实现。刷新页面后重置模拟数据。</p>
 </section>
-<nav><button aria-pressed="true">任务</button><button>设备</button><button>设置</button></nav>
+<nav><button aria-pressed="true">任务</button><button>资源</button><button>设备</button><button>设置</button></nav>
 </main>
+<script src="space-model.js"></script>
+<script src="space.js"></script>
 <script>
 const el=id=>document.getElementById(id);
-const pages=document.querySelectorAll('section'),buttons=document.querySelectorAll('nav button');
-buttons.forEach((btn,i)=>btn.onclick=()=>{
+const pages=document.querySelectorAll('main>section'),buttons=document.querySelectorAll('nav button');
+function show(i){
+  el('phoneSpaceBack').hidden=true;
+  el('phoneLibrary').hidden=false;
+  el('mySpace').hidden=el('spacePhotos').hidden=true;
+  pages[1].scrollTop=0;
   pages.forEach((page,j)=>{page.hidden=i!==j;buttons[j].setAttribute('aria-pressed',String(j===i));});
-});
+}
+buttons.forEach((btn,i)=>btn.onclick=()=>{el('toast').textContent='';show(i);});
+const notify=msg=>{el('toast').textContent=msg;};
+const platformHints={
+  Android:'通过系统分享 Intent 接收链接，支持后台下载与通知栏进度。',
+  iOS:'通过系统分享表单或快捷指令接收链接，后台会话由宿主接管。',
+  HarmonyOS:'通过系统分享与服务卡片接收链接，后台代理由宿主接管。'
+};
+el('platform').onchange=()=>{
+  const name=el('platform').value;
+  el('platformLabel').textContent='手机伴侣 · '+name;
+  el('platformHint').textContent=platformHints[name];
+};
+el('platform').onchange();
 el('dark').checked=new URLSearchParams(location.search).get('mode')==='dark';
 el('dark').onchange=()=>document.documentElement.dataset.mode=el('dark').checked?'dark':'light';
 el('dark').onchange();
-let seq=301,failed=false;
+let seq=301,failed=false,activeCat='全部',activeDevice='',deviceOnline=true;
+const sources={local:true,cinema:true,cloud:false,devices:true};
+const resources=[
+  {name:'Fedora-Workstation.iso',ext:'ISO',size:'1.8 GB',cat:'软件',source:'书房 NAS',path:'/downloads/系统镜像',from:'devices',online:()=>deviceOnline,starred:false},
+  {name:'movie-2026.mkv',ext:'MKV',size:'4.2 GB',cat:'影音',source:'片库海报墙',path:'媒体库 / 电影',from:'cinema',online:()=>true,starred:true},
+  {name:'民谣现场合集-2025.flac',ext:'FLAC',size:'412 MB',cat:'音乐',source:'本机已完成',path:'/Downloads/Music',from:'local',online:()=>true,starred:false},
+  {name:'hero-banner-v3.psd',ext:'PSD',size:'96 MB',cat:'图片',source:'云盘空间',path:'云端设计稿',from:'cloud',online:()=>true,starred:false},
+  {name:'dataset-sample.zip',ext:'ZIP',size:'1.2 GB',cat:'压缩包',source:'工作电脑',path:'D:/Downloads',from:'devices',online:()=>el('pcOnline').checked,starred:false},
+  {name:'backup-2026-11.tar.gz',ext:'TAR',size:'8.4 GB',cat:'压缩包',source:'群晖 DS220+',path:'/mnt/nas/share',from:'devices',online:()=>false,starred:false}
+];
+const catOf=name=>{
+  const ext=name.split('.').pop().toUpperCase();
+  if(['MKV','MP4','MOV','AVI'].includes(ext))return'影音';
+  if(['FLAC','MP3','M4A'].includes(ext))return'音乐';
+  if(['PSD','PNG','JPG'].includes(ext))return'图片';
+  if(['ZIP','TAR','7Z','RAR'].includes(ext))return'压缩包';
+  return'软件';
+};
 const nas=()=>!el('device').selectedIndex;
+const isOnline=name=>name==='书房 NAS'?deviceOnline:el('pcOnline').checked;
 function update(){
-  const available=!nas()||el('online').checked;
-  el('space').textContent=available?'在线 · 可用 '+(nas()?'1.8 TB':'128 GB'):'书房 NAS 已离线';
+  const available=isOnline(el('device').value);
+  el('space').textContent=available?'在线 · 可用 '+(nas()?'1.8 TB':'128 GB'):el('device').value+' 已离线';
+  renderResources();
 }
 function reset(){
   if(failed)seq++;
@@ -78,29 +170,167 @@ function reset(){
   el('request').textContent='#'+seq;
   el('send').textContent='确认下发';
   el('status').textContent='';
+  el('toast').textContent='';
 }
-el('online').onchange=update;
+el('online').onchange=()=>{
+  deviceOnline=el('online').checked;
+  phoneSpace.setOnline('nas',deviceOnline);
+  update();
+};
+el('pcOnline').onchange=()=>{
+  phoneSpace.setOnline('pc',el('pcOnline').checked);
+  update();
+};
 el('link').oninput=el('directory').onchange=reset;
 el('device').onchange=()=>{
   const paths=nas()?['/downloads/系统镜像','/downloads']:['D:/Downloads','D:/Media'];
-  el('directory').replaceChildren(...paths.map(s=>new Option(s,s)));reset();update();
+  el('directory').replaceChildren(...paths.map(s=>new Option(s,s)));
+  reset();update();
 };
 el('device').onchange();
+function renderResources(){
+  const q=el('libSearch').value.trim().toLowerCase();
+  const rows=resources.filter(r=>
+    sources[r.from]&&
+    (activeCat==='全部'||r.cat===activeCat)&&
+    (!activeDevice||r.source===activeDevice)&&
+    (!q||(r.name+' '+r.source+' '+r.path+' '+r.cat).toLowerCase().includes(q))
+  );
+  el('libSummary').replaceChildren();
+  el('libSummary').append(document.createTextNode(activeDevice
+    ? activeDevice+' · '+rows.length+' 项索引'+(!isOnline(activeDevice)?'（设备离线）':'')
+    : '已开启 '+Object.values(sources).filter(Boolean).length+' 类来源 · '+rows.length+' 项索引'));
+  if(activeDevice){
+    const clear=document.createElement('button');
+    clear.className='sm ghost';clear.textContent='查看全部设备';
+    clear.onclick=()=>{activeDevice='';renderResources();};
+    el('libSummary').append(clear);
+  }
+  el('libRows').replaceChildren();
+  if(!rows.length){
+    const empty=document.createElement('p');
+    empty.className='empty';
+    empty.textContent='没有匹配的资源，可调整来源、类型或搜索词。';
+    el('libRows').append(empty);
+    return;
+  }
+  rows.forEach(r=>{
+    const row=document.createElement('div');
+    row.className='lib-row';
+    const ext=document.createElement('span');
+    ext.className='ext';ext.textContent=r.ext;
+    const body=document.createElement('div');
+    const title=document.createElement('b');title.textContent=r.name;
+    const meta=document.createElement('div');meta.className='lib-meta';
+    meta.textContent=r.size+' · '+r.cat+' · '+r.source+' · '+r.path+(r.online()?'':' · 离线');
+    const actions=document.createElement('div');actions.className='lib-actions';
+    if(r.cat==='影音'||r.cat==='音乐'){
+      const play=document.createElement('button');play.className='sm';play.textContent='播放';play.disabled=!r.online()||r.size==='待完成';
+      play.onclick=()=>{el('status').textContent='已在 '+r.source+' 上播放 '+r.name;notify(el('status').textContent);};
+      actions.append(play);
+    }else{
+      const open=document.createElement('button');open.className='sm';open.textContent='打开目录';open.disabled=!r.online();
+      open.onclick=()=>{el('status').textContent='已在 '+r.source+' 打开 '+r.path;notify(el('status').textContent);};
+      actions.append(open);
+    }
+    if(r.from!=='local'){
+      const fetch=document.createElement('button');
+      fetch.className='sm ghost';fetch.textContent='取回本机';fetch.disabled=!r.online()||r.size==='待完成';
+      fetch.onclick=()=>{
+        const receipt=document.createElement('article');
+        receipt.innerHTML='<b></b><small></small><p></p>';
+        receipt.querySelector('b').textContent='取回 '+r.name;
+        receipt.querySelector('small').textContent=r.source+' · /Downloads';
+        receipt.querySelector('p').textContent='已接收 #'+seq+' · 排队中';
+        el('jobs').prepend(receipt);
+        seq++;
+        el('status').textContent='已下发取回任务 · 可在「任务」页查看';
+        notify(el('status').textContent);
+      };
+      actions.append(fetch);
+    }
+    const add=document.createElement('button');
+    add.className='sm ghost';add.textContent='加入空间';add.disabled=!r.online()||r.size==='待完成';
+    add.onclick=()=>phoneSpace.importFile(r.name,r.size,r.source);
+    actions.append(add);
+    const star=document.createElement('button');
+    star.className='sm ghost lib-star';star.textContent=r.starred?'★':'☆';
+    star.title=r.starred?'取消收藏':'收藏';
+    star.onclick=()=>{r.starred=!r.starred;star.textContent=r.starred?'★':'☆';};
+    actions.append(star);
+    body.append(title,meta,actions);
+    row.append(ext,body);
+    el('libRows').append(row);
+  });
+}
+el('libSearch').oninput=renderResources;
+el('libCats').onclick=e=>{
+  const btn=e.target.closest('button[data-cat]');if(!btn)return;
+  activeCat=btn.dataset.cat;
+  el('libCats').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));
+  renderResources();
+};
+el('libSources').onclick=e=>{
+  const btn=e.target.closest('button[data-source]');if(!btn)return;
+  const key=btn.dataset.source;sources[key]=!sources[key];
+  btn.setAttribute('aria-pressed',String(sources[key]));
+  renderResources();
+};
+document.querySelectorAll('button[data-browse]').forEach(btn=>btn.onclick=()=>{
+  activeDevice=btn.dataset.browse;
+  show(1);renderResources();
+});
 el('send').onclick=()=>{
   let url;
   try{url=new URL(el('link').value);if(!['http:','https:'].includes(url.protocol))throw Error();}
   catch{el('status').textContent='请输入 HTTP 或 HTTPS 链接';return;}
-  if(nas()&&!el('online').checked){
+  if(!isOnline(el('device').value)){
     failed=true;el('status').textContent='未送达 · 请在设备页恢复连接后重试，已保留请求 #'+seq;
     el('send').textContent='重试下发';return;
   }
   const receipt=document.createElement('article');
   const name=document.createElement('b'),path=document.createElement('small'),result=document.createElement('p');
-  name.textContent=url.pathname.split('/').pop()||url.hostname;
+  const fileName=url.pathname.split('/').pop()||url.hostname;
+  name.textContent=fileName;
   path.textContent=el('device').value+' · '+el('directory').value;
   result.textContent='已接收 #'+seq+' · 排队中';
   receipt.append(name,path,result);el('jobs').prepend(receipt);
+  const source=el('device').value;
+  resources.unshift({name:fileName,ext:(fileName.split('.').pop()||'FILE').toUpperCase(),size:'待完成',cat:catOf(fileName),source,path:el('directory').value,from:'devices',online:()=>isOnline(source),starred:false});
+  sources[resources[0].from]=true;
+  el('libSources').querySelector('button[data-source="'+resources[0].from+'"]').setAttribute('aria-pressed','true');
   failed=false;seq++;reset();el('link').value='';el('status').textContent=result.textContent;
+  notify(result.textContent);
+  renderResources();
 };
+renderResources();
+
+function showSpace(page) {
+  show(1);
+  el('toast').textContent='';
+  el('phoneSpaceBack').hidden=page==='my-library';
+  el('phoneLibrary').hidden=page!=='my-library';
+  el('mySpace').hidden=page!=='my-space';
+  el('spacePhotos').hidden=page!=='space-photos';
+  phoneSpace.enter(page);
+}
+const phoneSpace=window.setupSpaceDemo({
+  overview:el('mySpace'), photos:el('spacePhotos'), scroll:pages[1], navigate:showSpace, phone:true,
+  onDevice(id,online){
+    if(id==='nas')el('online').checked=deviceOnline=online;
+    if(id==='pc')el('pcOnline').checked=online;
+    update();
+  }
+});
+el('phoneSpaceBack').onclick=()=>showSpace('my-library');
+el('openSpace').onclick=()=>showSpace('my-space');
+el('openPhotos').onclick=()=>showSpace('space-photos');
+const previewParams=new URLSearchParams(location.search);
+if(Object.hasOwn(platformHints,previewParams.get('platform'))){
+  el('platform').value=previewParams.get('platform');
+  el('platform').onchange();
+}
+const previewScreen=previewParams.get('screen') || location.hash.slice(1);
+if(['my-library','my-space','space-photos'].includes(previewScreen))showSpace(previewScreen);
 </script>
 </html>

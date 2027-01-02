@@ -93,7 +93,7 @@
   const picker = $('#screens');
   const emptyDemo = $('#emptyDemo');
   emptyDemo.checked=new URLSearchParams(location.search).get('empty')==='1';
-  let transfers, planFilter = '', detailTab = 0;
+  let transfers, spaceDemo, planFilter = '', detailTab = 0;
   const sampleTasks = [
     {name:'ubuntu-24.04.3-desktop-amd64.iso', size:'5.7 GB', speed:10.7, progress:57, origin:1949.4, p2p:1299.6, state:'下载中', src:{mirror:3,peer:7,dht:2}, url:'https://releases.ubuntu.com/24.04/ubuntu-24.04.3-desktop-amd64.iso', directory:'/home/cui/Downloads'},
     {name:'fedora-workstation-live.x86_64.iso', size:'2.7 GB', speed:3.9, progress:35, origin:189, p2p:756, state:'下载中', src:{mirror:1,peer:4,dht:1}, url:'https://download.fedoraproject.org/pub/fedora/linux/releases/40/Workstation/x86_64/iso/Fedora-Workstation-Live-x86_64-40-1.14.iso', directory:'/home/cui/Downloads'},
@@ -972,6 +972,7 @@
     if(name==='airdrop') $('#receiver').dispatchEvent(new Event('change'));
     if(name==='messages')openThread(activeThread);
     catalog.enter(name);
+    spaceDemo?.enter(name);
 
     // 侧栏高亮：视图别名归一化后匹配导航项
     var navKey = navKeyFor(name);
@@ -1022,8 +1023,7 @@
       },'primary']
     ]);
   }
-  all('tbody tr',completed).forEach((row,index)=>{
-    const task=completedFiles[index];
+  function wireCompleted(row,task){
     const [file,,source,,,folder,actions]=row.cells;
     file.replaceChildren(taskTitle(task));
     if(task.ai){
@@ -1038,6 +1038,7 @@
     const more=button('•••',()=>{
       promptActions('文件操作',task.directory+'/'+task.name,[
         ['关闭'],['查看详情',()=>{detailTask=task;showScreen('task-detail');}],
+        ['加入空间',()=>{box.close();spaceDemo.importFile(task.name, task.size, task.directory);}],
         ['发布',()=>{
           box.close();
           document.dispatchEvent(new CustomEvent('publish-file',{detail:{file:task.name,size:task.size,directory:task.directory}}));
@@ -1046,7 +1047,28 @@
     },'btn sm ghost');
     more.setAttribute('aria-label','更多操作 · '+task.name+' · '+task.directory);
     actions.append(button('打开文件夹',()=>showFolder(task)),more);
-  });
+  }
+  completedRows.forEach((row,index)=>wireCompleted(row,completedFiles[index]));
+  function completeForSpace(task){
+    const index=tasks.indexOf(task);
+    if(index<0||blocked()||!task.space)return;
+    tasks.splice(index,1);
+    selected.delete(task);
+    const torrent=/^magnet:/i.test(task.url)||/\.torrent$/i.test(task.name);
+    Object.assign(task,{state:'已完成',completedAt:'刚刚',size:'24 MB',progress:100,hold:'',
+      origin:torrent?0:24,p2p:torrent?24:0});
+    const row=document.createElement('tr');
+    for(const value of [task.name,task.size,'',task.completedAt,'—',task.directory,''])row.insertCell().textContent=value;
+    row.cells[0].className='fname';
+    row.cells[5].className='mono';
+    completedFiles.unshift(task);
+    completedRows.unshift(row);
+    wireCompleted(row,task);
+    previewCompleted(emptyDemo.checked?[row,...all('tbody tr',completed)]:completedRows);
+    addLibraryFile(task);
+    renderQueue();
+    spaceDemo.saveCompleted(task);
+  }
   function filterTable(page,q) {
     const rows = all('tbody tr',page);
     rows.forEach(row => row.hidden = !matches(row.cells[0].textContent,q));
@@ -1080,6 +1102,10 @@
   $('#completedQueue').onclick=()=>showScreen(view);
   $('input',completed).oninput = e => filterCompleted(e.target.value);
   $('#completedMenu').onclick = () => showScreen('completed-context-menu');
+  $('#completedSpace').onclick = () => {
+    const row = $('.ctx-row.selected',screen('completed-context-menu'));
+    spaceDemo.importFile($('b',row).textContent, row.children[1].textContent, '/Downloads');
+  };
   const discovery = screen('discovery');
   const query = $('input',discovery);
   function discover() {
@@ -1555,13 +1581,20 @@
   picker.append(platforms);
   const emptyOptions=document.createElement('optgroup');
   emptyOptions.label='空状态预览';
-  emptyOptions.append(new Option('下载任务 · 空状态','empty-download'),new Option('上传任务 · 空状态','empty-upload'),new Option('已完成 · 空状态','empty-completed'));
+  emptyOptions.append(new Option('下载任务 · 空状态','empty-download'),new Option('上传任务 · 空状态','empty-upload'),new Option('已完成 · 空状态','empty-completed'),
+    new Option('我的空间 · 首次使用','empty-space'));
   picker.append(emptyOptions);
   picker.onchange=()=>{
     if(platforms.contains(picker.selectedOptions[0])){
       const platform=picker.value;
       picker.value=$('.screen.active').dataset.screen;
       location.assign(platform+'?mode='+root.dataset.mode);
+      return;
+    }
+    if(picker.value==='empty-space'){
+      showScreen('my-space');
+      spaceDemo.previewFirst();
+      picker.value='empty-space';
       return;
     }
     if(!picker.value.startsWith('empty-')){
@@ -2265,7 +2298,7 @@
   })();
 
   /* ---------- 我的资源：类型筛选 + 搜索 + 播放/收藏 ---------- */
-  (function () {
+  const addLibraryFile = (function () {
     const page = screen('my-library');
     if (!page) return;
     const cats = $('#libCats', page), search = $('#libSearch', page);
@@ -2275,7 +2308,7 @@
       if(/\.(pdf|txt|docx?)$/i.test(name))return '资料';
       return '其他';
     }
-    for(const file of completedFiles){
+    function libraryRow(file){
       const row=document.createElement('div');
       row.className='row lib-row';
       row.dataset.cat=categoryFor(file.name);
@@ -2284,8 +2317,9 @@
       $('.ext',row).textContent=file.name.split('.').pop().toUpperCase();
       $('b',row).append(taskTitle(file));
       $('.muted',row).textContent=[file.size,row.dataset.cat,folderLabel(file.directory),file.ai,file.completedAt+' 完成'].filter(Boolean).join(' · ');
-      $('#libRows').append(row);
+      return row;
     }
+    for(const file of completedFiles)$('#libRows').append(libraryRow(file));
     const rows=all('.lib-row',page);
     const empty=document.createElement('p');
     const emptyText=document.createElement('span');
@@ -2325,9 +2359,11 @@
       apply();
     });
     search.oninput = apply;
-    rows.forEach(r => {
+    function wireLibraryRow(r){
       const file={name:$('b',r).textContent,directory:r.dataset.directory||'/home/Downloads'};
-      $('.ghost:not(.lib-star)',r).onclick=()=>showFolder(file);
+      const folder=$('.ghost:not(.lib-star)',r);
+      folder.onclick=()=>showFolder(file);
+      folder.before(button('加入空间',()=>spaceDemo.importFile(file.name, $('.muted',r).textContent.split(' · ')[0],file.directory),'btn sm'));
       const play = $('.play-btn', r);
       if (play) play.onclick = () => window.demoToast && window.demoToast('<span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-play"/></svg></span><div class="t-main"><b>本地播放</b><small>' + $('b', r).textContent + ' · 调用系统默认播放器（原型演示）</small></div>');
       const star = $('.lib-star', r);
@@ -2337,7 +2373,15 @@
         star.textContent = on ? '★' : '☆';
         star.title = on ? '取消收藏' : '收藏';
       };
-    });
+    }
+    rows.forEach(wireLibraryRow);
+    return file=>{
+      const row=libraryRow(file);
+      wireLibraryRow(row);
+      rows.unshift(row);
+      $('#libRows').prepend(row);
+      apply();
+    };
   })();
 
   /* ---------- 键盘快捷键：← → 逐屏审查 ---------- */
@@ -2374,9 +2418,14 @@
   setupNearby(showScreen);
   updateAccountUI();
   previewCompleted();
+  spaceDemo=window.setupSpaceDemo({
+    overview: $('#mySpace'), photos: $('#spacePhotos'), navigate:showScreen,
+    scroll:$('#content')
+  });
   window.setupCinema(showScreen,()=>{showScreen('settings');selectGroup(metadata);});
   transfers = window.createTransferDemo({
     tasks:()=>tasks,show:showScreen,back,dest,filename,url,blocked,formatVolume,
+    destinations:spaceDemo.destinations,completeForSpace,
     add:task=>tasks.unshift({size:'待获取',speed:0,progress:0,state:'下载中',...task}),
     locate:receipt=>{
       const task=tasks.find(t=>t.receipt===receipt);

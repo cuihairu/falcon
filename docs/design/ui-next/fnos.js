@@ -5,7 +5,7 @@
   const params = new URLSearchParams(location.search);
   const scene = $('#scene');
   const labels = {active:'下载中', waiting:'等待中', paused:'已暂停', complete:'已完成', error:'失败'};
-  const pages = ['tasks','records','files','pair','deploy'];
+  const pages = ['tasks','records','files','my-space','pair','deploy'];
   const samples = [
     {name:'ubuntu-24.04.3-desktop-amd64.iso', dir:'/downloads/系统镜像', size:'5.7 GB', pct:64, speed:12.6, state:'active'},
     {name:'山野四季 · 春日篇.mp4', dir:'/downloads/视频', size:'2.4 GB', pct:38, speed:5.8, state:'active'},
@@ -116,6 +116,49 @@
     navigate(value === 'deploy' ? 'deploy' : 'tasks');
   }
   for (const b of document.querySelectorAll('[data-page]')) b.onclick = () => navigate(b.dataset.page);
+  // A custody-only NAS cannot list the private library or decrypt a photo.
+  let receiving = true;
+  let badCopy = false;
+  let repairPending = false;
+  function showCustody(message = '') {
+    const usage = $('#vaultUsage');
+    usage.max = Number($('#vaultQuota').value);
+    const full = usage.value >= usage.max;
+    $('#vaultLimit').textContent = usage.max + ' GB';
+    $('#vaultStatus').textContent = !receiving ? '已暂停接收' : full ? '配额已满' : '允许接收';
+    $('#vaultStatus').classList.toggle('attention',full || !receiving);
+    $('#vaultPause').textContent = receiving ? '暂停接收' : '恢复接收';
+    $('#vaultDiskNote').textContent = {
+      ok:'阵列内的多块硬盘计作一个存储位置。',
+      degraded:'冗余能力降低。请检查硬盘并在其他设备复核副本。',
+      unknown:'无法确认底层介质，保持一个存储位置。'
+    }[$('#vaultDisk').value];
+    $('#vaultObjects').textContent = badCopy ? '979 / 980 项已核验 · 1 项已隔离' : '980 / 980 项已核验 · 清单已保存';
+    $('#vaultRepair').hidden = !badCopy;
+    $('#vaultRepair').disabled = !receiving || full;
+    $('#vaultRepair').textContent = repairPending ? '模拟收到替代副本' : '请求修复';
+    $('#vaultNotice').textContent = message || (full ? '可提高接收上限。不会自动清除旧版本。' :
+      repairPending ? '等待其他位置返回完整副本，核验前不计入可用数量。' : '');
+  }
+  $('#vaultQuota').onchange = $('#vaultDisk').onchange = () => showCustody();
+  $('#vaultPause').onclick = () => {
+    receiving = !receiving;
+    showCustody(receiving ? '' : '已保留现有副本，已获授权的设备仍可取回。');
+  };
+  $('#vaultVerify').onclick = () => {
+    if ($('#vaultFault').checked) badCopy = true;
+    showCustody(badCopy ? '检测到损坏，须从另一位置补齐后重新校验。' : '密文和加密清单校验通过。');
+  };
+  $('#vaultRepair').onclick = () => {
+    if (!repairPending) {
+      repairPending = true;
+      showCustody();
+    } else {
+      repairPending = badCopy = $('#vaultFault').checked = false;
+      showCustody('演示修复完成。新副本已落盘并通过校验，未增加重复副本。');
+    }
+  };
+  showCustody();
   $('#disconnect').onclick = () => { scene.value = 'login'; changeScene(); };
   $('#help').onclick = () => navigate('deploy');
   $('#back').onclick = $('#finish').onclick = () => {

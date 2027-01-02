@@ -130,7 +130,7 @@ window.createTransferDemo = function(api) {
   on('newFeed',()=>imports(feeds[feedTab].length));
 
   const local='本机',nas='书房 NAS',remote='/volume1/downloads';
-  $('#sendTarget').innerHTML=`<div class="dxpair">${select('执行设备','sendDevice',[local,nas,'客厅 NAS · 离线'])}${select('加入队列','sendPlan',[])}</div>
+  $('#sendTarget').innerHTML=`<div class="dxpair dx-destinations">${select('执行设备','sendDevice',[local,nas,'客厅 NAS · 离线'])}${select('加入队列','sendPlan',[])}${select('完成后加入空间','sendSpace',[])}</div>
     <div class="dxline"><span id="targetNote"></span>${btn('ruleLink','命名规则')}</div>`;
   syncPlans();
   on('ruleLink',api.rules);
@@ -192,7 +192,23 @@ window.createTransferDemo = function(api) {
       out.innerHTML='<label>目标连接数<input type="range" min="1" max="16" value="'+(t.limit||12)+'"></label><div class="dxnote"></div>慢分段由引擎自动接管。';
       const slider=out.querySelector('input');
       slider.oninput=()=>{t.limit=+slider.value;out.querySelector('.dxnote').textContent=summary();};slider.oninput();
-    }else if(i===3)out.innerHTML=`<div class="dxline">执行设备<b>${escape(t.device||local)}</b></div><div class="dxline">加入队列<b>${escape(t.plan||plans[0].name)}</b></div><div class="dxnote">${escape(t.hold||t.state)} · ${t.progress}% ${t.receipt?' · #'+t.receipt:''}</div>`;
+    }else if(i===3){
+      out.innerHTML=`<div class="dxline">执行设备<b>${escape(t.device||local)}</b></div><div class="dxline">加入队列<b>${escape(t.plan||plans[0].name)}</b></div><div class="dxnote">${escape(t.hold||t.state)} · ${t.progress}% ${t.receipt?' · #'+t.receipt:''}</div>`;
+      if(t.space) {
+        const line=document.createElement('div');
+        line.className='dxline';
+        line.textContent='完成后加入空间 · '+t.space.name;
+        if(t.state!=='已完成'&&api.tasks().includes(t)){
+          const simulate=document.createElement('button');
+          simulate.className='btn sm';
+          simulate.textContent='模拟下载完成';
+          simulate.disabled=api.blocked();
+          simulate.onclick=()=>api.completeForSpace(t);
+          line.append(simulate);
+        }
+        out.append(line);
+      }
+    }
   }
 
   function valid(s){
@@ -270,7 +286,8 @@ https://example.org/Ubuntu.img
     output:()=>resolve(api.filename.value.trim()||'新任务',rule,api.dest.value),
     submit(name,url){
       const device=val('sendDevice'),p=selectedPlan(),receipt=++serial;
-      api.add({name,url,device,receipt,directory:this.output().directory,plan:p.name,follow:true,hold:p.scheduled?'计划 '+p.start:''});
+      const space=api.destinations().find(s=>s.id===val('sendSpace'));
+      api.add({name,url,device,receipt,space,directory:this.output().directory,plan:p.name,follow:true,hold:p.scheduled?'计划 '+p.start:''});
       notify(device+' · 已接收 #'+receipt+' · '+p.name,()=>api.locate(receipt));
     },
     enter(name,task,tab){
@@ -280,7 +297,12 @@ https://example.org/Ubuntu.img
       if(name==='refresh-link')refreshLink(task);
       if(name==='batch-add')batch();
       if(name==='media-choice')media();
-      if(name==='add-task')switchDevice();
+      if(name==='add-task'){
+        switchDevice();
+        const spaces=api.destinations();
+        $('#sendSpace').replaceChildren(new Option(spaces.length?'不加入':'请先创建空间',''),...spaces.map(s=>new Option(s.name,s.id)));
+        $('#sendSpace').disabled=!spaces.length;
+      }
     }
   };
 };

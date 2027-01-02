@@ -14,7 +14,7 @@
 | [50 片库](index.html?screen=cinema) · [海报墙](previews/cinema.png) · [刮削开关](previews/cinema-settings.png) | 我的资源 → 片库海报墙。切换电影与电视剧、分季、收藏、空库与离线。前往[刮削设置](index.html?screen=settings&anchor=metadata)，开启在线刮削并单独授权电影库，返回待识别影片手动匹配。关闭后再开启需重新授权。 |
 | [下载任务](index.html?screen=download-card) · [截图](previews/dlx-sources.png) | 点击「来源」，切换分段、连接管理与传输记录。分段和速度分布为示意。 |
 | [保存与命名规则](index.html?screen=settings&anchor=naming) | 试算扩展名、子目录和文件名模板，保存后到新建下载查看结果。 |
-| [新建下载](index.html?screen=add-task) · [手机伴侣](companion.html) · [手机截图](previews/dlx-phone.png) · [fnOS](fnos.html) | 桌面选择执行设备后可从回执定位任务。手机在设备页模拟离线与恢复，重试沿用请求编号。fnOS 新任务显示接收编号。 |
+| [新建下载](index.html?screen=add-task) · [手机伴侣（iOS / Android / 鸿蒙共用）](companion.html) · [手机任务截图](previews/dlx-phone.png) · [手机资源截图](previews/companion-resources.png) · [fnOS](fnos.html) | 桌面选择执行设备后可从回执定位任务。手机伴侣含任务、资源、设备、设置四页：在「资源」切换来源开关、类型筛选与搜索，按设备浏览索引，播放 / 打开目录 / 取回本机 / 收藏；在「设备」模拟离线与恢复，重试沿用请求编号；在「设置」切换三端平台提示与深色模式。fnOS 新任务显示接收编号。 |
 
 完整设计范围见[下载工具功能覆盖分析](../download-tools-coverage.zh.md)。原型不执行定时调度、文件读写或网络请求，各平台使用独立数据。
 
@@ -262,6 +262,7 @@ ui-next/
 ├── platform.css # Linux、OpenWrt 与 fnOS 共享样式
 ├── fnos.html / .css / .js # 飞牛 NAS 控制台与 Docker Compose 部署指南
 ├── macos-menubar.html # macOS 菜单栏（NSStatusItem）原型
+├── companion.html   # iOS / Android / 鸿蒙共用手机伴侣原型（任务、资源、设备、设置）
 ├── experience.css  # 桌面队列、文件定位、偏好设置和模板预览样式
 ├── styles.css   # 14 套主题变量（7 主题色 × 2 模式）+ 组件样式
 ├── app.js       # 主题切换 / 导航 / 轻交互 / 截图导出参数
