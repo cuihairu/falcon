@@ -115,19 +115,25 @@ TEST(ResourcePolicyTest, RestorationNeverAutoStartsUserPausedTasks) {
     record.revision = 1;
     record.run_requested = true;
     ASSERT_TRUE(store.save(record, error)) << error;
+    HostTaskRecord resumable = record;
+    resumable.checkpoint.task_id = 402;
+    ASSERT_TRUE(store.save(resumable, error)) << error;
     lifecycle.mark_user_paused(401);
 
     ResourcePolicyController controller({}, {}, &lifecycle);
-    const auto result = controller.apply(wifi(), {401});
+    const auto result = controller.apply(wifi(), {401, 402});
     EXPECT_TRUE(result.decision.allow_new_transfers);
-    EXPECT_TRUE(result.resumed.empty());
+    ASSERT_EQ(result.resumed.size(), 1u);
+    EXPECT_EQ(result.resumed[0], 402u);
     ASSERT_EQ(result.kept_paused.size(), 1u);
     EXPECT_EQ(result.kept_paused[0], 401u);
     std::vector<HostTaskRecord> records;
     ASSERT_TRUE(store.load(records, error));
-    ASSERT_EQ(records.size(), 1u);
+    ASSERT_EQ(records.size(), 2u);
     EXPECT_TRUE(records[0].user_paused);
     EXPECT_EQ(records[0].checkpoint.status, TaskStatus::Paused);
+    EXPECT_FALSE(records[1].user_paused);
+    EXPECT_EQ(records[1].checkpoint.status, TaskStatus::Downloading);
 }
 
 TEST(ResourcePolicyTest, BudgetLimitsFromDecisionBoundFlowsAndPendingWrites) {
