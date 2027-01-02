@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -273,3 +274,155 @@ TEST(SdkCAbiTest, CallbackRegistrationAndDeregistration) {
 }
 
 } // namespace
+
+TEST(SdkCAbiTest, ExhaustiveEntryPointAndValidationPaths) {
+    EXPECT_STREQ(falcon_sdk_error_string(FALCON_SDK_ERR_INVALID_ARGUMENT), "invalid_argument");
+    EXPECT_STREQ(falcon_sdk_error_string(FALCON_SDK_ERR_NOT_FOUND), "not_found");
+    EXPECT_STREQ(falcon_sdk_error_string(FALCON_SDK_ERR_UNSUPPORTED_PROTOCOL), "unsupported_protocol");
+    EXPECT_STREQ(falcon_sdk_error_string(FALCON_SDK_ERR_INVALID_STATE), "invalid_state");
+    EXPECT_STREQ(falcon_sdk_error_string(FALCON_SDK_ERR_OUT_OF_MEMORY), "out_of_memory");
+    EXPECT_STREQ(falcon_sdk_error_string(FALCON_SDK_ERR_INTERNAL), "internal_error");
+    EXPECT_STREQ(falcon_sdk_error_string(FALCON_SDK_ERR_CALLBACK_REGISTERED), "callback_registered");
+
+    falcon_sdk_engine_options full_options{};
+    full_options.size = sizeof(full_options);
+    full_options.abi_version = FALCON_SDK_ABI_VERSION;
+    full_options.max_concurrent_tasks = 2;
+    full_options.max_active_data_flows = 4;
+    full_options.log_level = 1;
+    EngineGuard guard{falcon_sdk_engine_create(&full_options, nullptr)};
+    ASSERT_NE(guard.engine, nullptr);
+
+    EXPECT_EQ(falcon_sdk_engine_supported_protocols(nullptr, nullptr), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_supported_protocols(guard.engine, nullptr), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    falcon_sdk_str_array empty_array{nullptr, 0};
+    falcon_sdk_string_array_free(empty_array);
+    falcon_sdk_string_free({nullptr, 0});
+
+    const falcon_sdk_str empty_url{nullptr, 0};
+    std::uint64_t task_id = 0;
+    EXPECT_EQ(falcon_sdk_engine_add_task(guard.engine, nullptr, nullptr, &task_id),
+              FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_add_task(guard.engine, &empty_url, nullptr, &task_id),
+              FALCON_SDK_ERR_INVALID_ARGUMENT);
+
+    // Every UTF-8 rejection branch: invalid leading byte, overlong encoding,
+    // truncated multi-byte sequence, surrogate range and out-of-range code point.
+    const char* invalid_utf8[] = {
+        "\x80", "\xC0\xAF", "\xE0\x80\x80", "\xED\xA0\x80",
+        "\xF0\x80\x80\x80", "\xF4\x90\x80\x80", "\xC2", "\xE2\x82", "\xF0\x9F\x98"
+    };
+    for (const char* raw : invalid_utf8) {
+        falcon_sdk_str bad{raw, static_cast<std::uint32_t>(std::strlen(raw))};
+        EXPECT_EQ(falcon_sdk_engine_add_task(guard.engine, &bad, nullptr, &task_id),
+                  FALCON_SDK_ERR_INVALID_ARGUMENT) << raw;
+    }
+    const falcon_sdk_str null_with_size{nullptr, 4};
+    EXPECT_EQ(falcon_sdk_engine_add_task(guard.engine, &null_with_size, nullptr, &task_id),
+              FALCON_SDK_ERR_INVALID_ARGUMENT);
+
+    const falcon_sdk_str unknown_scheme = view("unsupported://example.invalid/file.bin");
+    EXPECT_EQ(falcon_sdk_engine_add_task(guard.engine, &unknown_scheme, nullptr, &task_id),
+              FALCON_SDK_ERR_UNSUPPORTED_PROTOCOL);
+
+    const falcon_sdk_str url = view("http://127.0.0.1:1/mob006-edge.bin");
+    falcon_sdk_task_options options{};
+    options.size = sizeof(options);
+    options.output_directory = view(".");
+    options.output_filename = view("mob006-edge.bin");
+    options.max_connections = 3;
+    options.timeout_seconds = 7;
+    options.max_retries = 2;
+    options.progress_interval_ms = 250;
+    options.resume_enabled = 1;
+    options.overwrite_existing = 1;
+    options.create_directory = 0;
+    options.verify_ssl = 0;
+    ASSERT_EQ(falcon_sdk_engine_add_task(guard.engine, &url, &options, &task_id), FALCON_SDK_OK);
+    ASSERT_NE(task_id, 0u);
+
+    // All six control entry points must reject null engines and unknown ids.
+    EXPECT_EQ(falcon_sdk_engine_start_task(nullptr, task_id), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_pause_task(nullptr, task_id), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_resume_task(nullptr, task_id), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_cancel_task(nullptr, task_id), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_remove_task(nullptr, task_id), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_discard_unstarted_task(nullptr, task_id), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_pause_task(guard.engine, 0), FALCON_SDK_ERR_NOT_FOUND);
+    EXPECT_EQ(falcon_sdk_engine_resume_task(guard.engine, 0), FALCON_SDK_ERR_NOT_FOUND);
+    EXPECT_EQ(falcon_sdk_engine_remove_task(guard.engine, 0), FALCON_SDK_ERR_NOT_FOUND);
+    EXPECT_EQ(falcon_sdk_engine_discard_unstarted_task(guard.engine, 0), FALCON_SDK_ERR_NOT_FOUND);
+
+    EXPECT_EQ(falcon_sdk_engine_adjust_task_priority(nullptr, task_id, FALCON_SDK_PRIORITY_HIGH),
+              FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_adjust_task_priority(guard.engine, 0, FALCON_SDK_PRIORITY_HIGH),
+              FALCON_SDK_ERR_NOT_FOUND);
+    EXPECT_EQ(falcon_sdk_engine_adjust_task_priority(guard.engine, task_id,
+              FALCON_SDK_PRIORITY_LOW), FALCON_SDK_OK);
+    EXPECT_EQ(falcon_sdk_engine_adjust_task_priority(guard.engine, task_id,
+              FALCON_SDK_PRIORITY_CRITICAL), FALCON_SDK_OK);
+
+    EXPECT_EQ(falcon_sdk_engine_wait_all(nullptr), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_set_global_speed_limit(nullptr, 1024), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_set_global_speed_limit(guard.engine, 1024), FALCON_SDK_OK);
+    EXPECT_EQ(falcon_sdk_engine_set_max_concurrent_tasks(nullptr, 1), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_set_max_concurrent_tasks(guard.engine, 4), FALCON_SDK_OK);
+
+    std::uint32_t count = 0;
+    EXPECT_EQ(falcon_sdk_engine_snapshot_count(nullptr, &count), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_snapshot_count(guard.engine, nullptr), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(falcon_sdk_engine_snapshot_count(guard.engine, &count), FALCON_SDK_OK);
+    EXPECT_EQ(count, 1u);
+
+    falcon_sdk_task_snapshot snap{};
+    snap.size = sizeof(snap);
+    EXPECT_EQ(falcon_sdk_engine_snapshot(nullptr, task_id, &snap), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_snapshot(guard.engine, task_id, nullptr), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_snapshot(guard.engine, 0, &snap), FALCON_SDK_ERR_NOT_FOUND);
+    ASSERT_EQ(falcon_sdk_engine_snapshot(guard.engine, task_id, &snap), FALCON_SDK_OK);
+    free_snapshot(snap);
+
+    falcon_sdk_snapshot_array array{};
+    array.item_size = sizeof(falcon_sdk_task_snapshot);
+    EXPECT_EQ(falcon_sdk_engine_snapshots(nullptr, &array), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_snapshots(guard.engine, nullptr), FALCON_SDK_ERR_INVALID_ARGUMENT);
+    ASSERT_EQ(falcon_sdk_engine_snapshots(guard.engine, &array), FALCON_SDK_OK);
+    ASSERT_EQ(array.count, 1u);
+    falcon_sdk_snapshot_array_free(array);
+
+    std::uint32_t remaining = 99;
+    EXPECT_EQ(falcon_sdk_engine_drain_for_shutdown(nullptr, 0, &remaining),
+              FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_drain_for_shutdown(guard.engine, 0, &remaining), FALCON_SDK_OK);
+    EXPECT_LE(remaining, 1u);
+    EXPECT_EQ(falcon_sdk_engine_drain_for_shutdown(guard.engine, 0, nullptr), FALCON_SDK_OK);
+
+    std::int32_t err = FALCON_SDK_OK;
+    EXPECT_EQ(falcon_sdk_engine_register_callbacks(nullptr, nullptr, &err), nullptr);
+    EXPECT_EQ(err, FALCON_SDK_ERR_INVALID_ARGUMENT);
+    EXPECT_EQ(falcon_sdk_engine_register_callbacks(guard.engine, nullptr, &err), nullptr);
+    EXPECT_EQ(err, FALCON_SDK_ERR_INVALID_ARGUMENT);
+    falcon_sdk_callbacks no_callbacks{};
+    no_callbacks.size = sizeof(no_callbacks);
+    EXPECT_EQ(falcon_sdk_engine_register_callbacks(guard.engine, &no_callbacks, &err), nullptr);
+    EXPECT_EQ(err, FALCON_SDK_ERR_INVALID_ARGUMENT);
+
+    falcon_sdk_callbacks status_only{};
+    status_only.size = sizeof(status_only);
+    status_only.on_status = on_status;
+    falcon_sdk_listener* listener =
+        falcon_sdk_engine_register_callbacks(guard.engine, &status_only, &err);
+    ASSERT_NE(listener, nullptr);
+    int unknown = 0;
+    falcon_sdk_engine_unregister_callbacks(
+        guard.engine, reinterpret_cast<falcon_sdk_listener*>(&unknown));
+    falcon_sdk_engine_unregister_callbacks(guard.engine, listener);
+    falcon_sdk_engine_unregister_callbacks(guard.engine, listener);
+
+    // Snapshot array free handles item_size variants without string fields.
+    auto* short_items = static_cast<unsigned char*>(std::calloc(1, 16));
+    ASSERT_NE(short_items, nullptr);
+    falcon_sdk_snapshot_array short_array{
+        reinterpret_cast<falcon_sdk_task_snapshot*>(short_items), 1, 16};
+    EXPECT_NO_THROW(falcon_sdk_snapshot_array_free(short_array));
+}

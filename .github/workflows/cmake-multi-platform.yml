@@ -549,6 +549,10 @@ jobs:
       - name: Test
         timeout-minutes: 30
         working-directory: ${{ github.workspace }}/build-coverage
+        env:
+          # Enable loopback HTTP integration tests to exercise the HTTP plugin
+          # and segmented puller paths; no external network is required.
+          FALCON_RUN_INTEGRATION_TESTS: "1"
         run: ctest --build-config Debug --output-on-failure --timeout 120
 
       # Coverage scope (mirrored by codecov.yml flags/components): first-party
@@ -595,6 +599,13 @@ jobs:
           if [ "$core_status" -ne 0 ] || [ "$other_status" -ne 0 ]; then
             exit 1
           fi
+
+      - name: Verify Codecov scope alignment
+        if: always()
+        run: >
+          python3 scripts/align_codecov_scope.py
+          --xml-core ${{ github.workspace }}/build-coverage/coverage-core-sdk.xml
+          --xml-other ${{ github.workspace }}/build-coverage/coverage-other.xml
 
       - name: Archive coverage reports
         if: always()

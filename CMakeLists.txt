@@ -213,6 +213,10 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falconnects_pairing_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_pairing_tests PROPERTIES LABELS DLC-073)
 
+        add_executable(falconnects_pairing_types_tests libs/connects/tests/pairing_types_test.cpp)
+        target_link_libraries(falconnects_pairing_types_tests PRIVATE Falcon::connects GTest::gtest_main)
+        gtest_discover_tests(falconnects_pairing_types_tests PROPERTIES LABELS DLC-073)
+
         # DLC-074: device channel and direct connection loopback.
         add_executable(falconnects_channel_tests libs/connects/tests/channel_test.cpp)
         target_link_libraries(falconnects_channel_tests PRIVATE Falcon::connects GTest::gtest_main)
