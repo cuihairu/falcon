@@ -550,9 +550,10 @@ jobs:
         working-directory: ${{ github.workspace }}/build-coverage
         run: ctest --build-config Debug --output-on-failure --timeout 120
 
-      # Coverage scope (mirrored by codecov.yml components): first-party code
-      # built by this job — libs/ plus the non-Qt apps. apps/desktop needs Qt
-      # and stays OFF here; tests, third_party, examples and docs are excluded.
+      # Coverage scope (mirrored by codecov.yml flags/components): first-party
+      # code built by this job — libs/ (core/SDK, floor 98%) plus the non-Qt
+      # apps (other, floor 80%). apps/desktop needs Qt and stays OFF here;
+      # tests, third_party, examples and docs are excluded.
       # Relative filters are relative to this working directory (build-coverage),
       # hence the "../" prefix. 缺 --merge-mode-functions 时 gcc 15 行归属差异
       # 会使合并直接抛异常（旧配置曾产出残缺 coverage.xml，Codecov 显示 89%
@@ -563,6 +564,14 @@ jobs:
         run: |
           gcovr -r ${{ github.workspace }} \
             --filter '../libs/' \
+            --exclude '.*/tests/.*' \
+            --exclude '.*/third_party/.*' \
+            --exclude '.*/examples/.*' \
+            --merge-mode-functions=merge-use-line-min \
+            --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
+            --fail-under-line 98 \
+            --xml-pretty -o coverage-core-sdk.xml
+          gcovr -r ${{ github.workspace }} \
             --filter '../apps/daemon/' \
             --filter '../apps/cli/' \
             --filter '../apps/swarmd/' \
@@ -573,13 +582,25 @@ jobs:
             --exclude '.*/examples/.*' \
             --merge-mode-functions=merge-use-line-min \
             --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
-            --xml-pretty -o coverage.xml
+            --fail-under-line 80 \
+            --xml-pretty -o coverage-other.xml
 
-      - name: Upload to Codecov
+      - name: Upload core/SDK coverage to Codecov
         timeout-minutes: 3
         uses: codecov/codecov-action@v7.2.0
         with:
-          files: ${{ github.workspace }}/build-coverage/coverage.xml
+          files: ${{ github.workspace }}/build-coverage/coverage-core-sdk.xml
+          flags: core-sdk
+          fail_ci_if_error: false
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+      - name: Upload other coverage to Codecov
+        timeout-minutes: 3
+        uses: codecov/codecov-action@v7.2.0
+        with:
+          files: ${{ github.workspace }}/build-coverage/coverage-other.xml
+          flags: other
           fail_ci_if_error: false
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

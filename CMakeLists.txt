@@ -519,6 +519,21 @@ if(Python3_Interpreter_FOUND)
                 --self-test)
     set_tests_properties(CORE-COVERAGE.SelfTest
         PROPERTIES LABELS CORE-COVERAGE)
+    add_test(NAME CODECOV-TARGETS.SelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_codecov_targets.py"
+                --self-test)
+    add_test(NAME CODECOV-TARGETS.ConfigClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_codecov_targets.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME CODECOV-STATUS.SelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_codecov_status.py"
+                --self-test)
+    set_tests_properties(CODECOV-TARGETS.SelfTest CODECOV-TARGETS.ConfigClean
+                         CODECOV-STATUS.SelfTest
+        PROPERTIES LABELS CODECOV-TARGETS)
     add_test(NAME MOB-001.SdkBoundarySelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_minimal_consumer.py"

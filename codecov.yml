@@ -6,32 +6,54 @@
 # market_updater, crash_handler). apps/desktop needs Qt and is not built in
 # the coverage job; tests, third_party, examples and docs are excluded.
 #
-# Targets:
-#   - project / component status: no regression against the base commit
-#     (1% tolerance for gcov line-accounting jitter)
-#   - patch status: new and changed lines must be at least 80% covered
-#     (CLAUDE.md: 核心库 >= 80%, 关键路径 >= 90%)
-#   - module targets from CLAUDE.md (core 80%, protocols 70%, CLI/Daemon 60%)
-#     are tracked per component on the dashboard; the component statuses stay
-#     at "auto" so a new module does not fail on day one — tighten them to
-#     fixed floors once the component baselines are stable.
+# Coverage floors (project policy):
+#   - core libraries / SDK (libs/**, flags: core-sdk): >= 98%
+#   - other first-party code (apps/**, flags: other): >= 80%
+#   - project total: >= 80%
+#   - patch: >= 98% for core-sdk, >= 80% for other and default
+# The CI coverage job enforces the same two floors with gcovr
+# --fail-under-line before uploading the flagged reports.
 
 coverage:
   precision: 2
   round: down
-  range: "60...95"
+  range: "80...100"
 
   status:
     project:
       default:
-        target: auto
-        threshold: 1%
+        target: 80%
+        threshold: 0%
         informational: false
+      core-sdk:
+        target: 98%
+        threshold: 0%
+        informational: false
+        flags:
+          - core-sdk
+      other:
+        target: 80%
+        threshold: 0%
+        informational: false
+        flags:
+          - other
     patch:
       default:
         target: 80%
         threshold: 0%
         informational: false
+      core-sdk:
+        target: 98%
+        threshold: 0%
+        informational: false
+        flags:
+          - core-sdk
+      other:
+        target: 80%
+        threshold: 0%
+        informational: false
+        flags:
+          - other
 
   ignore:
     - "**/tests/**"
@@ -43,6 +65,16 @@ coverage:
     - "apps/browser_extension/**"
     - "apps/browser_extension_tests/**"
 
+flags:
+  core-sdk:
+    paths:
+      - "libs/**"
+    carryforward: false
+  other:
+    paths:
+      - "apps/**"
+    carryforward: false
+
 comment:
   layout: "reach,diff,flags,components"
   behavior: default
@@ -52,49 +84,89 @@ component_management:
   default_rules:
     statuses:
       - type: project
-        target: auto
-        threshold: 1%
+        target: 80%
+        threshold: 0%
   individual_components:
     - component_id: core
       name: core
       paths:
         - "libs/core/**"
+      statuses:
+        - type: project
+          target: 98%
+          threshold: 0%
     - component_id: protocols
       name: protocols
       paths:
         - "libs/protocols/**"
+      statuses:
+        - type: project
+          target: 98%
+          threshold: 0%
     - component_id: storage
       name: storage
       paths:
         - "libs/storage/**"
+      statuses:
+        - type: project
+          target: 98%
+          threshold: 0%
     - component_id: drives
       name: drives
       paths:
         - "libs/drives/**"
+      statuses:
+        - type: project
+          target: 98%
+          threshold: 0%
     - component_id: media
       name: media
       paths:
         - "libs/media/**"
+      statuses:
+        - type: project
+          target: 98%
+          threshold: 0%
     - component_id: connects
       name: connects
       paths:
         - "libs/connects/**"
+      statuses:
+        - type: project
+          target: 98%
+          threshold: 0%
     - component_id: common
       name: common
       paths:
         - "libs/common/**"
+      statuses:
+        - type: project
+          target: 98%
+          threshold: 0%
     - component_id: scheduler
       name: scheduler
       paths:
         - "libs/scheduler/**"
+      statuses:
+        - type: project
+          target: 98%
+          threshold: 0%
     - component_id: download
       name: download
       paths:
         - "libs/download/**"
+      statuses:
+        - type: project
+          target: 98%
+          threshold: 0%
     - component_id: task_files
       name: task_files
       paths:
         - "libs/task_files/**"
+      statuses:
+        - type: project
+          target: 98%
+          threshold: 0%
     - component_id: apps
       name: apps
       paths:
@@ -103,3 +175,7 @@ component_management:
         - "apps/swarmd/**"
         - "apps/market_updater/**"
         - "apps/crash_handler/**"
+      statuses:
+        - type: project
+          target: 80%
+          threshold: 0%

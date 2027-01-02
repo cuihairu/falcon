@@ -217,10 +217,16 @@ cmake -B build-cov -S . -DFALCON_ENABLE_COVERAGE=ON -DFALCON_BUILD_TESTS=ON
 cmake --build build-cov
 ctest --test-dir build-cov --output-on-failure
 
-# Generate a report with gcovr (installed separately); scope matches the CI
-# coverage job (libs/ + non-Qt apps, tests excluded)
-gcovr -r . --filter 'libs/' --filter 'apps/daemon/' --filter 'apps/cli/' \
-      --filter 'apps/swarmd/' --exclude '.*/tests/.*' build-cov
+# Generate the two gated coverage reports (installed separately); scope matches
+# the CI coverage job. Core/SDK (libs/) must be >= 98%, other first-party code
+# (apps/) must be >= 80%.
+gcovr -r . --filter 'libs/' --exclude '.*/tests/.*' \
+      --merge-mode-functions=merge-use-line-min --fail-under-line 98 \
+      --xml-pretty -o build-cov/coverage-core-sdk.xml
+gcovr -r . --filter 'apps/daemon/' --filter 'apps/cli/' \
+      --filter 'apps/swarmd/' --exclude '.*/tests/.*' \
+      --merge-mode-functions=merge-use-line-min --fail-under-line 80 \
+      --xml-pretty -o build-cov/coverage-other.xml
 ```
 
 ### Pre-Submission Checks

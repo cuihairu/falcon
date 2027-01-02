@@ -239,11 +239,9 @@ cmake --build build --target falcon-cli
 - **Google Benchmark**：性能测试（可选）
 
 ### 测试覆盖率目标
-- 核心库（libfalcon）：≥ 80%
-- 关键路径（下载逻辑、插件加载）：≥ 90%
-- 协议插件：≥ 70%（依赖外部服务的部分可 mock）
-- CLI/Daemon：≥ 60%（UI 逻辑除外）
-- CI 口径（`Coverage (Ubuntu)` + 根 `codecov.yml`）：量 `libs/` 与非 Qt 应用（daemon/cli/swarmd/market_updater/crash_handler；desktop 不编）；项目/组件状态按基线 no-regression（阈值 1%），patch 目标 80%，每模块一个 Codecov component 便于看各库单列数字
+- 核心库与 SDK（`libs/**`）：**≥ 98%**
+- 其他第一方代码（`apps/**`：daemon/cli/swarmd/market_updater/crash_handler）：**≥ 80%**
+- CI 口径（`Coverage (Ubuntu)` + 根 `codecov.yml`）：量 `libs/` 与非 Qt 应用（desktop 需要 Qt，不在此 job 编译；tests/third_party/examples/docs 排除）；gcovr 分别以 `--fail-under-line 98` / `--fail-under-line 80` 硬门禁，按 `core-sdk` 与 `other` 两个 flag 上传 Codecov，项目/组件/patch 状态同样锁定 98% / 80%，每模块一个 Codecov component 便于看各库单列数字；`scripts/verify_codecov_targets.py` 守卫配置不被放宽
 
 ### 测试分类
 1. **单元测试** (`libs/*/tests/unit/`)
