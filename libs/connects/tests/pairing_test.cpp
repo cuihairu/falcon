@@ -238,8 +238,16 @@ TEST(ConnectsPairingTest, StatusMessagesAndCodeNormalization) {
               "unexpected pairing state");
     EXPECT_EQ(connects::pairing_status_message(connects::PairingStatus::kCrypto),
               "cryptographic operation failed");
+    EXPECT_EQ(connects::pairing_status_message(static_cast<connects::PairingStatus>(99)),
+              "unknown pairing status");
     EXPECT_EQ(connects::normalize_pairing_code(" flcn-ab12 CD34! "), "FLCNAB12CD34");
     EXPECT_TRUE(connects::normalize_pairing_code("  ---  ").empty());
+
+    connects::PairingTrustStore store(make_identity().public_key);
+    connects::PairingTrustStore moved(std::move(store));
+    connects::PairingTrustStore assigned(make_identity().public_key);
+    assigned = std::move(moved);
+    EXPECT_FALSE(assigned.establish(connects::PairingResult{}));
 }
 
 TEST(ConnectsPairingTest, InitiatorRejectsInvalidStatesAndFrames) {
