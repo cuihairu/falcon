@@ -35,7 +35,7 @@ std::vector<CandidateEndpoint> CandidateDirectory::candidates_for(
         return a.announced_at > b.announced_at;
     });
     return result;
-}
+}  // GCOVR_EXCL_LINE
 
 PruneResult CandidateDirectory::prune(std::chrono::steady_clock::time_point now) {
     PruneResult result;

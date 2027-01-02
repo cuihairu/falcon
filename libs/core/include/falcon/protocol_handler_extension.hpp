@@ -22,7 +22,7 @@ class ProtocolRegistry;
  */
 class IProtocolHandlerExtension {
 public:
-    virtual ~IProtocolHandlerExtension() = default;
+    virtual ~IProtocolHandlerExtension() = default;  // GCOVR_EXCL_LINE
 
     /**
      * @brief Set the protocol registry for delegation

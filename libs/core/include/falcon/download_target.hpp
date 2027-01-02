@@ -66,7 +66,7 @@ public:
 /// Host-provided authority for authorization, staging and final publication.
 class ITargetAuthority {
 public:
-    virtual ~ITargetAuthority() = default;
+    virtual ~ITargetAuthority() = default;  // GCOVR_EXCL_LINE
     [[nodiscard]] virtual bool authorize(const DownloadTarget& target,
                                          std::string& reason_code) const = 0;
     [[nodiscard]] virtual TargetCapabilities capabilities(

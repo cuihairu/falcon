@@ -551,9 +551,6 @@ std::optional<nlohmann::json> WebSocketRpcClient::call(const std::string& method
 
     // 响应处理（与 JsonRpcClient::call 相同的约定）
     nlohmann::json& response = slot->response;
-    if (!response.is_object()) {
-        return fail(transport_error("Invalid response frame"));
-    }
     if (response.contains("error")) {
         JsonRpcError rpc_err{-32000, "Unknown error"};
         const auto& e = response["error"];

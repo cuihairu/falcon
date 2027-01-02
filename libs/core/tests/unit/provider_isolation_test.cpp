@@ -586,10 +586,11 @@ TEST(ProviderIsolationTest, ChildLoopHandlesValidAndMalformedFramesInProcess) {
     EXPECT_TRUE(ignored.empty());
 
     auto oversized = ping;
-    oversized[12] = static_cast<char>(0x80);
-    oversized[13] = static_cast<char>(0x80);
-    oversized[14] = static_cast<char>(0x08);
-    oversized[15] = 0;
+    // 64 MiB + 1 in little-endian exceeds the 64 MiB frame limit.
+    oversized[12] = static_cast<char>(0x01);
+    oversized[13] = 0;
+    oversized[14] = 0;
+    oversized[15] = static_cast<char>(0x04);
     const auto [huge_rc, ignored_huge] = run_child(oversized);
     EXPECT_EQ(huge_rc, 2);
     EXPECT_TRUE(ignored_huge.empty());

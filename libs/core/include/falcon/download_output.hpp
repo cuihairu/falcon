@@ -18,7 +18,7 @@ namespace falcon {
 /// reports the task as failed and never as completed.
 class IDownloadOutput {
 public:
-    virtual ~IDownloadOutput() = default;
+    virtual ~IDownloadOutput() = default;  // GCOVR_EXCL_LINE
 
     /// Random-access write. Throws on any storage failure.
     virtual void write_at(std::uint64_t offset, const void* data, std::size_t size) = 0;

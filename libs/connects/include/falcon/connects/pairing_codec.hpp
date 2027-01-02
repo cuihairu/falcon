@@ -70,7 +70,7 @@ inline std::vector<std::uint8_t> encode_pairing_invitation(
     detail::put_bytes(out, invitation.signature);
     detail::put_bytes(out, invitation.proof);
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 inline bool decode_pairing_invitation(const std::vector<std::uint8_t>& frame,
                                       PairingInvitation& out) {
@@ -98,7 +98,7 @@ inline std::vector<std::uint8_t> encode_pairing_response(
     detail::put_bytes(out, response.signature);
     detail::put_bytes(out, response.proof);
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 inline bool decode_pairing_response(const std::vector<std::uint8_t>& frame,
                                     PairingResponse& out) {

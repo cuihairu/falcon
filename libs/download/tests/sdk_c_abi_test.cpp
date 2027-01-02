@@ -499,7 +499,20 @@ int& active_exception_kind() {
     return kind;
 }
 
+int& exception_call_index() {
+    static int index = 0;
+    return index;
+}
+
+int& exception_throw_on_call() {
+    static int target = 0;
+    return target;
+}
+
 void throw_active_exception() {
+    const int call = ++exception_call_index();
+    const int target = exception_throw_on_call();
+    if (target > 0 && call != target) return;
     auto& kind = active_exception_kind();
     switch (kind) {
         case 0: throw falcon::UnsupportedProtocolException("unsupported");
@@ -546,8 +559,83 @@ TEST(SdkCAbiTest, ExceptionTranslationCoversEveryAbiErrorCategory) {
         falcon_sdk_str_array protocols{};
         EXPECT_EQ(falcon_sdk_engine_supported_protocols(guard.engine, &protocols),
                   expected[kind]) << kind;
+        EXPECT_EQ(falcon_sdk_engine_add_task(guard.engine, nullptr, nullptr, nullptr),
+                  expected[kind]) << kind;
+        EXPECT_EQ(falcon_sdk_engine_discard_unstarted_task(guard.engine, 0),
+                  expected[kind]) << kind;
+        EXPECT_EQ(falcon_sdk_engine_adjust_task_priority(guard.engine, 0, 0),
+                  expected[kind]) << kind;
+        EXPECT_EQ(falcon_sdk_engine_drain_for_shutdown(guard.engine, 0, nullptr),
+                  expected[kind]) << kind;
+        falcon_sdk_task_snapshot snapshot{};
+        snapshot.size = sizeof(snapshot);
+        EXPECT_EQ(falcon_sdk_engine_snapshot(guard.engine, 0, &snapshot),
+                  expected[kind]) << kind;
+        std::uint32_t count = 0;
+        EXPECT_EQ(falcon_sdk_engine_snapshot_count(guard.engine, &count),
+                  expected[kind]) << kind;
+        falcon_sdk_snapshot_array array{};
+        EXPECT_EQ(falcon_sdk_engine_snapshots(guard.engine, &array),
+                  expected[kind]) << kind;
     }
     falcon::detail::set_sdk_abi_exception_hook_for_test(nullptr);
+}
+
+TEST(SdkCAbiTest, ExceptionDuringArrayCopyCleansUpAllocatedBuffers) {
+    EngineGuard guard{falcon_sdk_engine_create(nullptr, nullptr)};
+    ASSERT_NE(guard.engine, nullptr);
+    const falcon_sdk_str url = view("http://127.0.0.1:1/mob006-inject.bin");
+    falcon_sdk_task_options opts{};
+    opts.size = sizeof(opts);
+    opts.output_directory = view(".");
+    opts.output_filename = view("mob006-inject.bin");
+    std::uint64_t task_id = 0;
+    ASSERT_EQ(falcon_sdk_engine_add_task(guard.engine, &url, &opts, &task_id),
+              FALCON_SDK_OK);
+
+    active_exception_kind() = 3;  // std::bad_alloc
+    exception_call_index() = 0;
+    exception_throw_on_call() = 2;  // guard_abi entry succeeds, copy loop injects
+    falcon::detail::set_sdk_abi_exception_hook_for_test(&throw_active_exception);
+
+    falcon_sdk_str_array protocols{};
+    EXPECT_EQ(falcon_sdk_engine_supported_protocols(guard.engine, &protocols),
+              FALCON_SDK_ERR_OUT_OF_MEMORY);
+    EXPECT_EQ(protocols.items, nullptr);
+    EXPECT_EQ(protocols.count, 0u);
+
+    exception_call_index() = 0;
+    falcon_sdk_snapshot_array array{};
+    array.item_size = sizeof(falcon_sdk_task_snapshot);
+    EXPECT_EQ(falcon_sdk_engine_snapshots(guard.engine, &array),
+              FALCON_SDK_ERR_OUT_OF_MEMORY);
+    EXPECT_EQ(array.items, nullptr);
+    EXPECT_EQ(array.count, 0u);
+
+    falcon::detail::set_sdk_abi_exception_hook_for_test(nullptr);
+    exception_throw_on_call() = 0;
+}
+
+TEST(SdkCAbiTest, ExceptionDuringCallbackUnregisterIsSwallowed) {
+    EngineGuard guard{falcon_sdk_engine_create(nullptr, nullptr)};
+    ASSERT_NE(guard.engine, nullptr);
+    falcon_sdk_callbacks callbacks{};
+    callbacks.size = sizeof(callbacks);
+    callbacks.on_status = &on_status;
+    std::int32_t err = FALCON_SDK_OK;
+    falcon_sdk_listener* listener =
+        falcon_sdk_engine_register_callbacks(guard.engine, &callbacks, &err);
+    ASSERT_NE(listener, nullptr);
+    ASSERT_EQ(err, FALCON_SDK_OK);
+
+    active_exception_kind() = 4;  // std::runtime_error
+    exception_call_index() = 0;
+    exception_throw_on_call() = 1;
+    falcon::detail::set_sdk_abi_exception_hook_for_test(&throw_active_exception);
+    EXPECT_NO_THROW(falcon_sdk_engine_unregister_callbacks(guard.engine, listener));
+    falcon::detail::set_sdk_abi_exception_hook_for_test(nullptr);
+    exception_throw_on_call() = 0;
+    falcon_sdk_engine_unregister_callbacks(guard.engine, listener);
 }
 
 TEST(SdkCAbiTest, DestroyDrainsRegisteredListenersWithoutUnregister) {

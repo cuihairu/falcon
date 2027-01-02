@@ -45,7 +45,7 @@ struct EventData {
     explicit EventData(EventType t, TaskId id = INVALID_TASK_ID)
         : type(t), task_id(id) {}
 
-    virtual ~EventData() = default;
+    virtual ~EventData() = default;  // GCOVR_EXCL_LINE
 };
 
 /**

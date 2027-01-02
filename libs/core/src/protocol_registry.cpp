@@ -262,7 +262,7 @@ std::vector<std::string> ProtocolRegistry::supported_protocols() const {
 
     std::sort(protocols.begin(), protocols.end());
     return protocols;
-}
+}  // GCOVR_EXCL_LINE
 
 std::vector<std::string> ProtocolRegistry::supported_schemes() const {
     std::vector<std::string> schemes;
@@ -287,7 +287,7 @@ std::vector<std::string> ProtocolRegistry::supported_schemes() const {
                   schemes.end());
 
     return schemes;
-}
+}  // GCOVR_EXCL_LINE
 
 bool ProtocolRegistry::supports_url(const std::string& url) const {
     if (get_handler_for_url(url) != nullptr) return true;

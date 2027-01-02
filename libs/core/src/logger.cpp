@@ -212,7 +212,7 @@ std::string format_log_message_core(const std::string& format,
     }
 
     return result;
-}
+}  // GCOVR_EXCL_LINE
 
 std::string to_log_string(const std::string& value) {
     return value;

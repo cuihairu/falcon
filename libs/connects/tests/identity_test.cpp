@@ -174,5 +174,58 @@ TEST(ConnectsIdentityTest, UppercaseHexAndUnwritablePathsAreHandled) {
     EXPECT_FALSE(connects::load_or_create_identity(
         (blocking / "nested" / "identity.key").string(), unpersisted));
     EXPECT_EQ(unpersisted.note, "persist failed: in-memory only");
-
 }
+
+TEST(ConnectsIdentityTest, InvalidHexAndUninspectablePathsAreHandled) {
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() /
+        ("falcon_connects_identity_hex_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+
+    const auto corrupt = dir / "corrupt.key";
+    {
+        std::ofstream out(corrupt, std::ios::binary | std::ios::trunc);
+        out << "version=1\npublic_key=" << std::string(64, '0') << "\n"
+            << "secret_key=" << std::string(64, 'Z') << "\n";
+    }
+    connects::IdentityLoadResult rotated;
+    EXPECT_TRUE(connects::load_or_create_identity(corrupt.string(), rotated));
+    EXPECT_TRUE(rotated.rotated);
+    EXPECT_EQ(rotated.note, "corrupt identity file rotated");
+
+#if defined(__linux__)
+    // POSIX reports ENOTDIR from stat(<regular-file>/identity.key), which
+    // load_or_create_identity must surface instead of treating as absent.
+    const auto blocker = dir / "blocker";
+    {
+        std::ofstream out(blocker, std::ios::binary | std::ios::trunc);
+        out << "x";
+    }
+    connects::IdentityLoadResult uninspectable;
+    EXPECT_FALSE(connects::load_or_create_identity(
+        (blocker / "identity.key").string(), uninspectable));
+    EXPECT_EQ(uninspectable.note.rfind("cannot inspect identity file", 0), 0u);
+#endif
+
+    fs::remove_all(dir);
+}
+
+#if defined(__linux__)
+TEST(ConnectsIdentityTest, FullTempDeviceReportsPersistFailure) {
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() /
+        ("falcon_connects_identity_full_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    const auto key_path = dir / "identity.key";
+    std::error_code ec;
+    fs::create_symlink("/dev/full", key_path.string() + ".tmp", ec);
+    ASSERT_FALSE(ec) << ec.message();
+
+    connects::IdentityLoadResult result;
+    EXPECT_FALSE(connects::load_or_create_identity(key_path.string(), result));
+    EXPECT_EQ(result.note, "persist failed: in-memory only");
+    fs::remove_all(dir);
+}
+#endif

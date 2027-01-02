@@ -331,3 +331,22 @@ TEST(OutputCommitterTest, CommitFailsWhenIntentTempPathIsOccupied)
                                                  destination.string(), &error));
     EXPECT_NE(error.find("Cannot create output commit intent"), std::string::npos);
 }
+
+#if defined(__linux__)
+TEST(OutputCommitterTest, CommitFailsWhenIntentWriteCannotBeFlushed)
+{
+    TempDir dir;
+    const auto source = dir.path / "result.tmp";
+    const auto destination = dir.path / "result.bin";
+    write(source, "payload");
+    std::error_code ec;
+    std::filesystem::create_symlink("/dev/full",
+                                    destination.string() + ".falcon.commit.tmp", ec);
+    ASSERT_FALSE(ec) << ec.message();
+
+    std::string error;
+    EXPECT_FALSE(falcon::OutputCommitter::commit(source.string(),
+                                                 destination.string(), &error));
+    EXPECT_NE(error.find("Cannot write output commit intent"), std::string::npos);
+}
+#endif

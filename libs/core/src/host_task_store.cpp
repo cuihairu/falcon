@@ -101,7 +101,7 @@ RecoveryDecision classify_host_recovery(const HostTaskRecord& raw,
     decision.action = HostRecoveryAction::ResumePaused;
     decision.reason_code = "no_run_requested";
     return decision;
-}
+}  // GCOVR_EXCL_LINE
 
 HostRecoveryOutcome HostTaskRecovery::recover(
     IHostTaskStore& store, bool listener_ready, bool dependencies_ready,

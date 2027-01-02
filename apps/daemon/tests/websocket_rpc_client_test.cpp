@@ -30,6 +30,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -643,6 +644,49 @@ TEST(WsRpcClientEdge, CallReportsMissingResultAndError) {
     EXPECT_FALSE(result);
     EXPECT_EQ(err.code, -32600);
     EXPECT_NE(err.message.find("neither result nor error"), std::string::npos);
+}
+
+// 通知/进度回调抛异常不得把读线程带崩，后续 RPC 仍可正常使用。
+TEST(WsRpcClientEdge, ThrowingNotificationHandlersDoNotKillReaderThread) {
+    RawWsServer raw;
+    raw.on_connected = [](RawWsServer& server, int fd) {
+        server.send_server_frame(
+            fd, WS_OP_TEXT,
+            json{{"jsonrpc", "2.0"},
+                 {"method", "falcon.onProgress"},
+                 {"params", json::array({json{{"gid", "42"},
+                                              {"progress", 0.5},
+                                              {"totalLength", "100"},
+                                              {"completedLength", "50"},
+                                              {"downloadSpeed", "0"}}})}}
+                .dump());
+    };
+    raw.on_request = [](const json& req) {
+        return json{{"jsonrpc", "2.0"}, {"id", req["id"]},
+                    {"result", json::object()}}
+            .dump();
+    };
+    WebSocketRpcClient client(raw_client_config(raw.url()));
+    std::atomic<int> calls{0};
+    client.set_notification_handler([&](const std::string&, const std::string&) {
+        ++calls;
+        throw std::runtime_error("notification handler failed");
+    });
+    client.set_progress_notification_handler(
+        [&](const falcon::daemon::rpc::TaskProgressNotification&) {
+            ++calls;
+            throw std::runtime_error("progress handler failed");
+        });
+    ASSERT_TRUE(client.connect());
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (calls.load() < 2 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_GE(calls.load(), 2);
+    JsonRpcError err;
+    auto result = client.call("falcon.task.active", json::array(), &err);
+    EXPECT_TRUE(result) << err.message;
 }
 
 // 服务器收到请求但永不应答 → 超时 -32000（等待槽移除，迟到响应将被丢弃）

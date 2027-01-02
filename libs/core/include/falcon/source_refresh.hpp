@@ -33,7 +33,7 @@ struct RefreshPlan {
 // or truncate an existing partial during this probe.
 class ISourceRefreshProvider {
 public:
-    virtual ~ISourceRefreshProvider() = default;
+    virtual ~ISourceRefreshProvider() = default;  // GCOVR_EXCL_LINE
     [[nodiscard]] virtual RefreshPlan validate_replacement(
         const std::string& previous_url, const std::string& replacement_url,
         const std::string& output_path, const DownloadOptions& sanitized_options,

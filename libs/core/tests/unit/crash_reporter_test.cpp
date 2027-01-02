@@ -211,6 +211,54 @@ TEST(CrashReporterTest, CleanupAppliesRetentionAndCapacity) {
     fs::remove_all(dir, ec);
 }
 
+#if defined(__linux__)
+TEST(CrashReporterTest, CleanupReportsStaleAndTrimRemovalFailures) {
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() /
+        ("falcon-crash-cleanup-denied-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec);
+    const auto stale = dir / "falcon-stale.json";
+    const auto large = dir / "falcon-large.json";
+    const std::string schema = "{\n  \"schema\": \"falcon-posix-crash/1\"\n}\n";
+    {
+        std::ofstream out(stale);
+        out << schema;
+    }
+    {
+        std::ofstream out(large);
+        out << schema << std::string(1024 * 1024 + 16, 'x');
+    }
+    const auto now = fs::last_write_time(large);
+    fs::last_write_time(stale, now - std::chrono::hours(24 * 10), ec);
+    ASSERT_FALSE(ec);
+
+    fs::permissions(dir, fs::perms::owner_read | fs::perms::owner_exec,
+                    fs::perm_options::replace, ec);
+    ASSERT_FALSE(ec);
+    {
+        std::ofstream probe(dir / "probe");
+        if (probe.good()) {
+            fs::permissions(dir, fs::perms::owner_all, fs::perm_options::replace, ec);
+            fs::remove_all(dir, ec);
+            GTEST_SKIP() << "Current user bypasses directory permission denial";
+        }
+    }
+
+    std::string error;
+    EXPECT_FALSE(falcon::cleanup_crash_reports(dir, 1, 0, &error));
+    EXPECT_NE(error.find("cannot remove stale crash report"), std::string::npos);
+
+    EXPECT_FALSE(falcon::cleanup_crash_reports(dir, 0, 1, &error));
+    EXPECT_NE(error.find("cannot trim crash report"), std::string::npos);
+
+    fs::permissions(dir, fs::perms::owner_all, fs::perm_options::replace, ec);
+    fs::remove_all(dir, ec);
+}
+#endif
+
 TEST(CrashReporterTest, CleanupRejectsNonDirectoryAndIgnoresNonCrashFiles) {
     const auto base = fs::temp_directory_path() /
         ("falcon-crash-cleanup-edges-" +
@@ -278,8 +326,19 @@ TEST(CrashReporterTest, PosixReportSerializerSanitizesNameAndWritesFrames) {
         falcon::detail::write_posix_crash_report_for_test(signals[i]);
     }
 
+    const std::string expected_processes[] = {
+        "falcon_probe_name", "falcon_second_name", "falcon_third_name",
+        "falcon_fourth_name", "falcon_fifth_name", "falcon_sixth_name",
+    };
+    const std::string expected_signals[] = {
+        "SIGABRT", "SIGSEGV", "SIGILL", "SIGFPE", "SIGBUS", "UNKNOWN",
+    };
+    constexpr std::size_t kExpected = sizeof(signals) / sizeof(signals[0]);
+    bool seen_process[kExpected] = {};
+    bool seen_signal[kExpected] = {};
+
     const auto reports = dumps_in(dir);
-    ASSERT_EQ(reports.size(), sizeof(signals) / sizeof(signals[0]));
+    ASSERT_EQ(reports.size(), kExpected);
     for (const auto& report : reports) {
         std::ifstream input(report);
         ASSERT_TRUE(input.good());
@@ -287,14 +346,32 @@ TEST(CrashReporterTest, PosixReportSerializerSanitizesNameAndWritesFrames) {
         body << input.rdbuf();
         const std::string text = body.str();
         EXPECT_NE(text.find("\"schema\": \"falcon-posix-crash/1\""), std::string::npos);
-        EXPECT_TRUE(text.find("\"process\": \"falcon_probe_name\"") != std::string::npos ||
-                    text.find("\"process\": \"falcon_second_name\"") != std::string::npos);
         EXPECT_NE(text.find("\"frames\": [\"0x"), std::string::npos);
-        EXPECT_TRUE(text.find("\"signal_name\": \"SIGABRT\"") != std::string::npos ||
-                    text.find("\"signal_name\": \"SIGSEGV\"") != std::string::npos);
+        bool matched_process = false;
+        for (std::size_t i = 0; i < kExpected; ++i) {
+            if (text.find("\"process\": \"" + expected_processes[i] + "\"") !=
+                std::string::npos) {
+                matched_process = true;
+                seen_process[i] = true;
+            }
+        }
+        EXPECT_TRUE(matched_process) << text;
+        bool matched_signal = false;
+        for (std::size_t i = 0; i < kExpected; ++i) {
+            if (text.find("\"signal_name\": \"" + expected_signals[i] + "\"") !=
+                std::string::npos) {
+                matched_signal = true;
+                seen_signal[i] = true;
+            }
+        }
+        EXPECT_TRUE(matched_signal) << text;
         struct stat info {};
         ASSERT_EQ(::stat(report.c_str(), &info), 0);
         EXPECT_EQ(info.st_mode & 0777, 0600);
+    }
+    for (std::size_t i = 0; i < kExpected; ++i) {
+        EXPECT_TRUE(seen_process[i]) << expected_processes[i];
+        EXPECT_TRUE(seen_signal[i]) << expected_signals[i];
     }
     falcon::shutdown_crash_reporter();
     fs::remove_all(dir, ec);

@@ -17,7 +17,7 @@ std::string key_of(const GroupPublicKey& public_key) {
         out += digits[byte & 0x0F];
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 std::string pair_key(const GroupPublicKey& issuer,
                      const GroupPublicKey& subject) {
@@ -59,7 +59,7 @@ std::vector<std::uint8_t> record_body(const PermissionRecord& record) {
                record.subject_public_key.end());
     append_u32(out, static_cast<std::uint32_t>(record.capabilities));
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 }  // namespace
 

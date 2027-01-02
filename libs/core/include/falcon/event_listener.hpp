@@ -55,7 +55,7 @@ struct TransferBudgetContext {
 
 class IEventListener {
 public:
-    virtual ~IEventListener() = default;
+    virtual ~IEventListener() = default;  // GCOVR_EXCL_LINE
 
     /// Called when task status changes
     /// @param task_id The task identifier

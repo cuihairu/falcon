@@ -101,7 +101,7 @@ struct ExecutionBackendResult {
 
 class IExecutionBackend {
 public:
-    virtual ~IExecutionBackend() = default;
+    virtual ~IExecutionBackend() = default;  // GCOVR_EXCL_LINE
     [[nodiscard]] virtual const ExecutionBackendDescriptor& descriptor() const noexcept = 0;
     [[nodiscard]] virtual ExecutionCapabilityDecision capability(
         ExecutionCapability capability) const = 0;

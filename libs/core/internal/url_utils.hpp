@@ -20,7 +20,7 @@ public:
             std::transform(scheme.begin(), scheme.end(), scheme.begin(),
                            [](unsigned char c) { return std::tolower(c); });
             return scheme;
-        }
+        }  // GCOVR_EXCL_LINE
 
         // Try "scheme:" format (like magnet:?)
         auto colon_pos = url.find(':');

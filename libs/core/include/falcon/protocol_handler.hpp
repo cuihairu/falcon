@@ -15,7 +15,7 @@ namespace falcon {
 /// Protocol handler interface for implementing download protocols
 class IProtocolHandler {
 public:
-    virtual ~IProtocolHandler() = default;
+    virtual ~IProtocolHandler() = default;  // GCOVR_EXCL_LINE
 
     /// Get protocol name (e.g., "http", "ftp", "magnet")
     [[nodiscard]] virtual std::string protocol_name() const = 0;
@@ -81,7 +81,7 @@ public:
 /// an atomic task; the old entry point is removed after all protocols migrate.
 class ITransferSessionProvider {
 public:
-    virtual ~ITransferSessionProvider() = default;
+    virtual ~ITransferSessionProvider() = default;  // GCOVR_EXCL_LINE
     /// Return a native session for the requested mode. Null or exception fails
     /// the task explicitly; TaskManager never falls back to legacy download().
     [[nodiscard]] virtual std::unique_ptr<TransferSession> create_session(

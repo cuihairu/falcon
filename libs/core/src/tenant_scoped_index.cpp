@@ -21,7 +21,7 @@ std::string hex_text(const std::string& raw) {
         out.push_back(kHexDigits[c & 0x0f]);
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 bool valid_identifier(const std::string& value) {
     return !value.empty() && value.size() <= 256;

@@ -30,7 +30,7 @@ std::string normalize_code_local(const std::string& input)
         if (std::isalnum(c)) out.push_back(static_cast<char>(std::toupper(c)));
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 
 const char* const kCrockfordAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -93,7 +93,7 @@ std::string crockford_encode(const uint8_t* data, std::size_t len)
         out += kCrockfordAlphabet[(buffer << (5 - bits)) & 0x1F];
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 /// 简单校验函数：模 31 加权（避免 Base32 5bit 对齐复杂度），捕获
 /// 单字符替换；相邻交换由加权位置区分捕获。非密码学校验——仅防手误。

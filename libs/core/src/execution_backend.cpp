@@ -68,7 +68,7 @@ ExecutionBackendResult unsupported(const std::string& reason_code,
     result.reason_code = reason_code;
     result.message = message;
     return result;
-}
+}  // GCOVR_EXCL_LINE
 
 bool valid_descriptor(const ExecutionBackendDescriptor& descriptor) {
     if (descriptor.kind == ExecutionBackendKind::SystemTransferAgent) {

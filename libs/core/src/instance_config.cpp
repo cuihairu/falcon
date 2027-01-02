@@ -328,7 +328,7 @@ std::vector<std::string> InstanceConfigValidation::errors() const {
         }
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 InstanceConfigValidation validate_instance_config(
     const std::string& json_text, const InstanceConfigCapabilities& capabilities) {

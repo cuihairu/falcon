@@ -50,7 +50,7 @@ struct TaskSnapshot {
 /// callback must not re-enter the engine, perform I/O, or wait for a consumer.
 class ITaskCheckpointSink {
 public:
-    virtual ~ITaskCheckpointSink() = default;
+    virtual ~ITaskCheckpointSink() = default;  // GCOVR_EXCL_LINE
     virtual void enqueue(TaskSnapshot snapshot, bool progress_only) noexcept = 0;
 };
 

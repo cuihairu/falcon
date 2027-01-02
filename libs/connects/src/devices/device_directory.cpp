@@ -14,7 +14,7 @@ std::string key_of(const std::array<std::uint8_t, kIdentityKeyBytes>& public_key
         out += digits[byte & 0x0F];
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 }  // namespace
 

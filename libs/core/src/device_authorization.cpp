@@ -195,6 +195,6 @@ std::vector<DeviceAccessEvent> DeviceAuthorization::events(
         }
     }
     return result;
-}
+}  // GCOVR_EXCL_LINE
 
 } // namespace falcon

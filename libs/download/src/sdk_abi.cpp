@@ -331,6 +331,9 @@ int32_t falcon_sdk_engine_supported_protocols(
             std::calloc(protocols.size(), sizeof(falcon_sdk_str)));
         if (!items) return FALCON_SDK_ERR_OUT_OF_MEMORY;
         try {
+#if FALCON_FAILURE_INJECTION
+            inject_sdk_abi_exception();
+#endif
             for (std::size_t i = 0; i < protocols.size(); ++i)
                 items[i] = dup_str(protocols[i]);
         } catch (...) {
@@ -495,6 +498,9 @@ int32_t falcon_sdk_engine_snapshots(
             std::calloc(snapshots.size(), item_size));
         if (!items) return FALCON_SDK_ERR_OUT_OF_MEMORY;
         try {
+#if FALCON_FAILURE_INJECTION
+            inject_sdk_abi_exception();
+#endif
             for (std::size_t i = 0; i < snapshots.size(); ++i) {
                 auto* slot = reinterpret_cast<falcon_sdk_task_snapshot*>(
                     reinterpret_cast<unsigned char*>(items) + i * item_size);
@@ -574,6 +580,9 @@ void falcon_sdk_engine_unregister_callbacks(
     falcon_sdk_engine* engine, falcon_sdk_listener* listener) {
     try {
         if (!engine || !listener) return;
+#if FALCON_FAILURE_INJECTION
+        inject_sdk_abi_exception();
+#endif
         auto it = std::find_if(engine->listeners.begin(), engine->listeners.end(),
                                [listener](const std::unique_ptr<falcon_sdk_listener>& p) {
                                    return p.get() == listener;

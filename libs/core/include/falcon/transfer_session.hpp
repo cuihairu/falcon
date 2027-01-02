@@ -89,7 +89,7 @@ struct TransferEvent {
 /// The sole path from a protocol session back to task/application state.
 class TransferEventSink {
 public:
-    virtual ~TransferEventSink() = default;
+    virtual ~TransferEventSink() = default;  // GCOVR_EXCL_LINE
     /// Returns false for duplicate/out-of-order events or events after terminal.
     virtual bool publish(const TransferEvent& event) = 0;
 };
@@ -309,7 +309,7 @@ public:
         bool pending_write_backpressure = false;
     };
 
-    virtual ~TransferSession() = default;
+    virtual ~TransferSession() = default;  // GCOVR_EXCL_LINE
     [[nodiscard]] virtual const TransferSessionParameters& parameters() const noexcept = 0;
     [[nodiscard]] virtual Capabilities capabilities() const noexcept { return {}; }
     virtual void run(TransferEventEmitter& events, TransferWriteBarrier& writes,

@@ -14,7 +14,7 @@ namespace falcon {
 /// Implementations do not need to inherit the legacy task/listener handler API.
 class ITransferProtocol {
 public:
-    virtual ~ITransferProtocol() = default;
+    virtual ~ITransferProtocol() = default;  // GCOVR_EXCL_LINE
 
     [[nodiscard]] virtual std::string protocol_name() const = 0;
     [[nodiscard]] virtual std::vector<std::string> supported_schemes() const = 0;

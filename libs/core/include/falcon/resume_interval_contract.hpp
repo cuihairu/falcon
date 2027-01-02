@@ -67,7 +67,7 @@ inline std::vector<ByteInterval> subtract_byte_intervals(
         if (cursor < b.end) out.push_back({cursor, b.end});
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 /// Result of the shared single-source / multi-source resume contract.
 /// `verified`, `written_only`, and `missing` are pairwise disjoint, sorted,

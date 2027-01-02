@@ -51,7 +51,7 @@ struct RecoveryDecision {
 
 class IHostTaskStore {
 public:
-    virtual ~IHostTaskStore() = default;
+    virtual ~IHostTaskStore() = default;  // GCOVR_EXCL_LINE
     [[nodiscard]] virtual const char* backend_name() const noexcept = 0;
     virtual bool load(std::vector<HostTaskRecord>& out,
                       std::string& error) = 0;

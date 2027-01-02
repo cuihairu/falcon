@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -182,6 +183,11 @@ ExternalTaskLinkStore::ExternalTaskLinkStore(
 }
 
 void ExternalTaskLinkStore::load() {
+    // Only regular files are replayable journals; reading a character device
+    // or FIFO here can block forever (for example /dev/full yields endless
+    // zero bytes on Linux).
+    std::error_code type_ec;
+    if (!std::filesystem::is_regular_file(journal_path_, type_ec) || type_ec) return;
     std::ifstream input(journal_path_, std::ios::binary);
     if (!input) return;
     std::string content((std::istreambuf_iterator<char>(input)),

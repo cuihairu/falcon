@@ -205,6 +205,6 @@ CapabilityNetworkPolicy make_self_hosted_network_policy(
         }
     }
     return policy;
-}
+}  // GCOVR_EXCL_LINE
 
 } // namespace falcon

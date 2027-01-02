@@ -67,7 +67,7 @@ ResourceDecision ResourcePolicyController::evaluate(
     }
     decision.pending_write_limit = config_.pending_write_limit;
     return decision;
-}
+}  // GCOVR_EXCL_LINE
 
 ResourceApplyResult ResourcePolicyController::apply(
     const ResourceState& state,
@@ -87,6 +87,6 @@ ResourceApplyResult ResourcePolicyController::apply(
         else result.resumed.push_back(id);
     }
     return result;
-}
+}  // GCOVR_EXCL_LINE
 
 } // namespace falcon

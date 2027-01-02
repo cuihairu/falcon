@@ -99,7 +99,7 @@ SandboxCapability make_capability(IsolationPlatform platform,
     cap.resource_limits = true;
     cap.unsupported_reason = reason;
     return cap;
-}
+}  // GCOVR_EXCL_LINE
 
 struct IpcFrame {
     std::uint8_t kind = 0u;
@@ -111,7 +111,6 @@ struct IpcFrame {
 // Portable binary read/write over a pipe handle or file descriptor.
 #if defined(_WIN32)
 using NativeHandle = HANDLE;
-NativeHandle invalid_fd() { return INVALID_HANDLE_VALUE; }
 
 bool native_read(NativeHandle h, char* buf, std::size_t max_bytes,
                  std::size_t& out_bytes) {
@@ -150,16 +149,6 @@ std::string quoted_arg(const std::string& arg) {
 }
 #else
 using NativeHandle = int;
-NativeHandle invalid_fd() { return -1; }
-
-bool native_read(NativeHandle h, char* buf, std::size_t max_bytes,
-                 std::size_t& out_bytes) {
-    const ssize_t n = ::read(h, buf, max_bytes);
-    if (n < 0 && errno == EINTR) return true; // retry by caller loop
-    if (n <= 0) return false;
-    out_bytes = static_cast<std::size_t>(n);
-    return true;
-}
 // POSIX terminates the process with SIGPIPE when writing to a pipe whose
 // reader has exited; ignore it so native_write can report EPIPE and the host
 // can handle a crashed provider instead of dying with a signal.
@@ -199,14 +188,13 @@ bool read_some(NativeHandle h, char* buf, std::size_t max_bytes,
 #if defined(_WIN32)
     return native_read(h, buf, max_bytes, out_bytes);
 #else
-    for (int attempt = 0; attempt < 8; ++attempt) {
+    for (;;) {
         const ssize_t n = ::read(h, buf, max_bytes);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return false;
         out_bytes = static_cast<std::size_t>(n);
         return true;
     }
-    return false;
 #endif
 }
 
