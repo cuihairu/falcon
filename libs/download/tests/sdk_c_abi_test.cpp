@@ -1,14 +1,23 @@
 // MOB-006: C ABI conformance, struct-size evolution, UTF-8 validation,
 // callback deregistration and C++ exception isolation tests.
 #include <falcon/abi/sdk_abi.h>
+#include <falcon/exceptions.hpp>
 
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <new>
+#include <stdexcept>
 #include <string>
 #include <thread>
+
+#if FALCON_FAILURE_INJECTION
+namespace falcon::detail {
+void set_sdk_abi_exception_hook_for_test(void (*hook)());
+}
+#endif
 
 namespace {
 
@@ -480,3 +489,79 @@ TEST(SdkCAbiTest, MultibyteUtf8AndErrorCallbackBridge) {
     EXPECT_GT(captured.count, 0);
     EXPECT_FALSE(captured.message.empty());
 }
+
+#if FALCON_FAILURE_INJECTION
+
+namespace {
+
+int& active_exception_kind() {
+    static int kind = 0;
+    return kind;
+}
+
+void throw_active_exception() {
+    auto& kind = active_exception_kind();
+    switch (kind) {
+        case 0: throw falcon::UnsupportedProtocolException("unsupported");
+        case 1: throw falcon::InvalidURLException("invalid url");
+        case 2: throw std::invalid_argument("invalid argument");
+        case 3: throw std::bad_alloc();
+        default: throw std::runtime_error("internal");
+    }
+}
+
+}  // namespace
+
+TEST(SdkCAbiTest, ExceptionTranslationCoversEveryAbiErrorCategory) {
+    EngineGuard guard{falcon_sdk_engine_create(nullptr, nullptr)};
+    ASSERT_NE(guard.engine, nullptr);
+
+    const std::int32_t expected[] = {
+        FALCON_SDK_ERR_UNSUPPORTED_PROTOCOL,
+        FALCON_SDK_ERR_INVALID_ARGUMENT,
+        FALCON_SDK_ERR_INVALID_ARGUMENT,
+        FALCON_SDK_ERR_OUT_OF_MEMORY,
+        FALCON_SDK_ERR_INTERNAL,
+    };
+    for (int kind = 0; kind < 5; ++kind) {
+        active_exception_kind() = kind;
+        falcon::detail::set_sdk_abi_exception_hook_for_test(&throw_active_exception);
+
+        std::int32_t err = FALCON_SDK_OK;
+        EXPECT_EQ(falcon_sdk_engine_create(nullptr, &err), nullptr);
+        EXPECT_EQ(err, expected[kind]) << kind;
+
+        falcon_sdk_callbacks callbacks{};
+        callbacks.size = sizeof(callbacks);
+        callbacks.on_status = &on_status;
+        EXPECT_EQ(falcon_sdk_engine_register_callbacks(guard.engine, &callbacks, &err),
+                  nullptr);
+        EXPECT_EQ(err, expected[kind]) << kind;
+
+        EXPECT_EQ(falcon_sdk_engine_wait_all(guard.engine), expected[kind]) << kind;
+        EXPECT_EQ(falcon_sdk_engine_set_global_speed_limit(guard.engine, 1024),
+                  expected[kind]) << kind;
+        EXPECT_EQ(falcon_sdk_engine_set_max_concurrent_tasks(guard.engine, 2),
+                  expected[kind]) << kind;
+        falcon_sdk_str_array protocols{};
+        EXPECT_EQ(falcon_sdk_engine_supported_protocols(guard.engine, &protocols),
+                  expected[kind]) << kind;
+    }
+    falcon::detail::set_sdk_abi_exception_hook_for_test(nullptr);
+}
+
+TEST(SdkCAbiTest, DestroyDrainsRegisteredListenersWithoutUnregister) {
+    falcon_sdk_engine* engine = falcon_sdk_engine_create(nullptr, nullptr);
+    ASSERT_NE(engine, nullptr);
+    CallbackCounts counts;
+    falcon_sdk_callbacks callbacks{};
+    callbacks.size = sizeof(callbacks);
+    callbacks.on_status = &on_status;
+    callbacks.user_data = &counts;
+    std::int32_t err = FALCON_SDK_OK;
+    EXPECT_NE(falcon_sdk_engine_register_callbacks(engine, &callbacks, &err), nullptr);
+    EXPECT_EQ(err, FALCON_SDK_OK);
+    EXPECT_NO_THROW(falcon_sdk_engine_destroy(engine));
+}
+
+#endif

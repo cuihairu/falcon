@@ -7,6 +7,7 @@
 #include <falcon/exceptions.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -17,6 +18,20 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#if FALCON_FAILURE_INJECTION
+namespace {
+std::atomic<void (*)()>& abi_exception_hook() {
+    static std::atomic<void (*)()> hook{nullptr};
+    return hook;
+}
+}  // namespace
+namespace falcon::detail {
+void set_sdk_abi_exception_hook_for_test(void (*hook)()) {
+    abi_exception_hook().store(hook, std::memory_order_relaxed);
+}
+}  // namespace falcon::detail
+#endif
 
 namespace {
 
@@ -151,6 +166,25 @@ void set_error(std::int32_t* out_error, std::int32_t code) noexcept {
     if (out_error) *out_error = code;
 }
 
+#if FALCON_FAILURE_INJECTION
+void inject_sdk_abi_exception() {
+    if (auto* hook = abi_exception_hook().load(std::memory_order_relaxed)) hook();
+}
+#else
+inline void inject_sdk_abi_exception() noexcept {}
+#endif
+
+// Single exception-isolation boundary shared by every C entry point.
+template <typename Fn>
+std::int32_t guard_abi(Fn&& fn) noexcept {
+    try {
+        inject_sdk_abi_exception();
+        return fn();
+    } catch (...) {
+        return map_exception();
+    }
+}
+
 void fill_snapshot(falcon_sdk_task_snapshot* out, std::uint32_t caller_size,
                    const falcon::TaskSnapshot& snapshot) {
     const std::uint32_t written = std::min(caller_size,
@@ -249,6 +283,7 @@ falcon_sdk_engine* falcon_sdk_engine_create(
     const falcon_sdk_engine_options* options, int32_t* out_error) {
     set_error(out_error, FALCON_SDK_OK);
     try {
+        inject_sdk_abi_exception();
         falcon::EngineConfig config;
         if (options) {
             if (options->size < kEngineOptionsV1Size) {
@@ -286,7 +321,7 @@ void falcon_sdk_engine_destroy(falcon_sdk_engine* engine) {
 
 int32_t falcon_sdk_engine_supported_protocols(
     falcon_sdk_engine* engine, falcon_sdk_str_array* out_protocols) {
-    try {
+    return guard_abi([&]() -> std::int32_t {
         if (!engine || !engine->impl || !out_protocols) return FALCON_SDK_ERR_INVALID_ARGUMENT;
         out_protocols->items = nullptr;
         out_protocols->count = 0;
@@ -307,15 +342,13 @@ int32_t falcon_sdk_engine_supported_protocols(
         out_protocols->items = items;
         out_protocols->count = static_cast<std::uint32_t>(protocols.size());
         return FALCON_SDK_OK;
-    } catch (...) {
-        return map_exception();
-    }
+    });
 }
 
 int32_t falcon_sdk_engine_add_task(
     falcon_sdk_engine* engine, const falcon_sdk_str* url,
     const falcon_sdk_task_options* options, uint64_t* out_task_id) {
-    try {
+    return guard_abi([&]() -> std::int32_t {
         if (!engine || !engine->impl || !url || !out_task_id)
             return FALCON_SDK_ERR_INVALID_ARGUMENT;
         const std::string text = to_utf8_string(*url);
@@ -346,9 +379,7 @@ int32_t falcon_sdk_engine_add_task(
         if (!task) return FALCON_SDK_ERR_INVALID_STATE;
         *out_task_id = task->id();
         return FALCON_SDK_OK;
-    } catch (...) {
-        return map_exception();
-    }
+    });
 }
 
 namespace {
@@ -356,15 +387,13 @@ namespace {
 std::int32_t control_task(
     falcon_sdk_engine* engine, std::uint64_t task_id,
     bool (falcon::DownloadEngine::*action)(falcon::TaskId)) {
-    try {
+    return guard_abi([&]() -> std::int32_t {
         if (!engine || !engine->impl) return FALCON_SDK_ERR_INVALID_ARGUMENT;
         if (!engine->impl->get_task_snapshot(task_id)) return FALCON_SDK_ERR_NOT_FOUND;
         return (engine->impl.get()->*action)(task_id)
                    ? FALCON_SDK_OK
                    : FALCON_SDK_ERR_INVALID_STATE;
-    } catch (...) {
-        return map_exception();
-    }
+    });
 }
 
 } // namespace
@@ -395,7 +424,7 @@ int32_t falcon_sdk_engine_discard_unstarted_task(falcon_sdk_engine* engine, uint
 
 int32_t falcon_sdk_engine_adjust_task_priority(
     falcon_sdk_engine* engine, uint64_t task_id, int32_t priority) {
-    try {
+    return guard_abi([&]() -> std::int32_t {
         if (!engine || !engine->impl) return FALCON_SDK_ERR_INVALID_ARGUMENT;
         if (priority < FALCON_SDK_PRIORITY_LOW || priority > FALCON_SDK_PRIORITY_CRITICAL)
             return FALCON_SDK_ERR_INVALID_ARGUMENT;
@@ -404,38 +433,32 @@ int32_t falcon_sdk_engine_adjust_task_priority(
                    task_id, static_cast<falcon::TaskPriority>(priority))
                    ? FALCON_SDK_OK
                    : FALCON_SDK_ERR_INVALID_STATE;
-    } catch (...) {
-        return map_exception();
-    }
+    });
 }
 
 int32_t falcon_sdk_engine_wait_all(falcon_sdk_engine* engine) {
-    try {
+    return guard_abi([&]() -> std::int32_t {
         if (!engine || !engine->impl) return FALCON_SDK_ERR_INVALID_ARGUMENT;
         engine->impl->wait_all();
         return FALCON_SDK_OK;
-    } catch (...) {
-        return map_exception();
-    }
+    });
 }
 
 int32_t falcon_sdk_engine_drain_for_shutdown(
     falcon_sdk_engine* engine, uint32_t timeout_ms, uint32_t* out_remaining_count) {
-    try {
+    return guard_abi([&]() -> std::int32_t {
         if (!engine || !engine->impl) return FALCON_SDK_ERR_INVALID_ARGUMENT;
         const auto remaining = engine->impl->drain_for_shutdown(
             std::chrono::milliseconds(timeout_ms));
         if (out_remaining_count)
             *out_remaining_count = static_cast<std::uint32_t>(remaining.size());
         return FALCON_SDK_OK;
-    } catch (...) {
-        return map_exception();
-    }
+    });
 }
 
 int32_t falcon_sdk_engine_snapshot(
     falcon_sdk_engine* engine, uint64_t task_id, falcon_sdk_task_snapshot* out_snapshot) {
-    try {
+    return guard_abi([&]() -> std::int32_t {
         if (!engine || !engine->impl || !out_snapshot) return FALCON_SDK_ERR_INVALID_ARGUMENT;
         if (out_snapshot->size < kSnapshotV1Size) return FALCON_SDK_ERR_STRUCT_TOO_SMALL;
         const auto snapshot = engine->impl->get_task_snapshot(task_id);
@@ -443,25 +466,21 @@ int32_t falcon_sdk_engine_snapshot(
         const std::uint32_t caller_size = out_snapshot->size;
         fill_snapshot(out_snapshot, caller_size, *snapshot);
         return FALCON_SDK_OK;
-    } catch (...) {
-        return map_exception();
-    }
+    });
 }
 
 int32_t falcon_sdk_engine_snapshot_count(
     falcon_sdk_engine* engine, uint32_t* out_count) {
-    try {
+    return guard_abi([&]() -> std::int32_t {
         if (!engine || !engine->impl || !out_count) return FALCON_SDK_ERR_INVALID_ARGUMENT;
         *out_count = static_cast<std::uint32_t>(engine->impl->get_task_snapshots().size());
         return FALCON_SDK_OK;
-    } catch (...) {
-        return map_exception();
-    }
+    });
 }
 
 int32_t falcon_sdk_engine_snapshots(
     falcon_sdk_engine* engine, falcon_sdk_snapshot_array* out_array) {
-    try {
+    return guard_abi([&]() -> std::int32_t {
         if (!engine || !engine->impl || !out_array) return FALCON_SDK_ERR_INVALID_ARGUMENT;
         out_array->items = nullptr;
         out_array->count = 0;
@@ -492,32 +511,26 @@ int32_t falcon_sdk_engine_snapshots(
         out_array->count = static_cast<std::uint32_t>(snapshots.size());
         out_array->item_size = item_size;
         return FALCON_SDK_OK;
-    } catch (...) {
-        return map_exception();
-    }
+    });
 }
 
 int32_t falcon_sdk_engine_set_global_speed_limit(
     falcon_sdk_engine* engine, uint64_t bytes_per_second) {
-    try {
+    return guard_abi([&]() -> std::int32_t {
         if (!engine || !engine->impl) return FALCON_SDK_ERR_INVALID_ARGUMENT;
         engine->impl->set_global_speed_limit(bytes_per_second);
         return FALCON_SDK_OK;
-    } catch (...) {
-        return map_exception();
-    }
+    });
 }
 
 int32_t falcon_sdk_engine_set_max_concurrent_tasks(
     falcon_sdk_engine* engine, uint32_t max_tasks) {
-    try {
+    return guard_abi([&]() -> std::int32_t {
         if (!engine || !engine->impl || max_tasks == 0)
             return FALCON_SDK_ERR_INVALID_ARGUMENT;
         engine->impl->set_max_concurrent_tasks(max_tasks);
         return FALCON_SDK_OK;
-    } catch (...) {
-        return map_exception();
-    }
+    });
 }
 
 falcon_sdk_listener* falcon_sdk_engine_register_callbacks(
@@ -525,6 +538,7 @@ falcon_sdk_listener* falcon_sdk_engine_register_callbacks(
     int32_t* out_error) {
     set_error(out_error, FALCON_SDK_OK);
     try {
+        inject_sdk_abi_exception();
         if (!engine || !engine->impl || !callbacks) {
             set_error(out_error, FALCON_SDK_ERR_INVALID_ARGUMENT);
             return nullptr;

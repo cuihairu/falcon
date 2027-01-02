@@ -372,6 +372,16 @@ TEST(SdkContractSuiteTest, ValidationRejectsMalformedStructureAndFieldValues) {
     check("{\"schema_version\": 1, \"results\": []}", "missing_field:cases");
     check(document(cases_array({}), "[]"), "invalid_cases");
 
+    // Case object with unknown field / missing required key fails allowed-keys check.
+    auto extra_field = objects;
+    extra_field[0] =
+        "{\"id\": \"" + ids[0] + "\", \"title\": \"t\", "
+        "\"required_capability\": \"c\", \"extra\": 1}";
+    check(document(cases_array(extra_field), "[]"), "invalid_cases");
+    auto unknown_key = objects;
+    unknown_key[0] = "{\"id\": \"" + ids[0] + "\", \"title\": \"t\", \"extra\": \"c\"}";
+    check(document(cases_array(unknown_key), "[]"), "unknown_field:extra");
+
     auto malformed = objects;
     malformed[0] = "1";
     check(document(cases_array(malformed), "[]"), "invalid_case_definition");

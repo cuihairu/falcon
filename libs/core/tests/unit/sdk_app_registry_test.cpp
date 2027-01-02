@@ -320,6 +320,17 @@ TEST(SdkAppRegistryTest, UppercaseHexAndMalformedDecodedFieldsAreHandled) {
     SdkAppRegistry bad_hex(bad_hex_journal.path);
     EXPECT_EQ(bad_hex.audit_events().size(), 0u);
     EXPECT_GT(bad_hex.torn_tail_bytes(), 0u);
+
+    TempJournal bad_checksum("bad-checksum-hex");
+    {
+        std::ofstream out(bad_checksum.path, std::ios::binary | std::ios::trunc);
+        out << "V1|0000000000000001|4150502D55|0||"
+               "6F72672D41|61646D696E||0000000000000064|"
+               "0000000000000001|0|ZZZZZZZZZZZZZZZZ\n";
+    }
+    SdkAppRegistry bad_checksum_registry(bad_checksum.path);
+    EXPECT_EQ(bad_checksum_registry.audit_events().size(), 0u);
+    EXPECT_GT(bad_checksum_registry.torn_tail_bytes(), 0u);
 }
 
 } // namespace

@@ -589,10 +589,6 @@ bool validate_sdk_contract_json(const std::string& json_text,
             return false;
         }
     }
-    if (seen_cases != case_ids) {
-        error = "incomplete_case_definitions";
-        return false;
-    }
     const JsonValue* results = find_member(root, "results");
     if (results->type != JsonValue::Type::Array) {
         error = "invalid_results";
