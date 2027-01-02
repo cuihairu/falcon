@@ -15,6 +15,7 @@ import json
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 CORE_COMPONENTS = {
     "core", "protocols", "storage", "drives", "media", "connects",
@@ -65,6 +66,55 @@ def evaluate(rows: list[dict]) -> tuple[str, list[str]]:
     return "\n".join(lines), failures
 
 
+def xml_coverage(path: str, prefix: str = "") -> tuple[int, int, dict[str, tuple[int, int]]]:
+    """Return (covered, total, per-component counts) from a Cobertura XML."""
+    covered = total = 0
+    by_comp: dict[str, tuple[int, int]] = {}
+    for cls in ET.parse(path).getroot().iter("class"):
+        filename = cls.get("filename", "")
+        if prefix and not filename.startswith(prefix):
+            continue
+        lines = cls.find("lines")
+        if lines is None:
+            continue
+        hit = sum(1 for line in lines if line.get("hits") != "0")
+        count = len(lines)
+        covered += hit
+        total += count
+        parts = filename.split("/")
+        comp = parts[1] if len(parts) > 1 and parts[0] == "libs" else "apps"
+        c, t = by_comp.get(comp, (0, 0))
+        by_comp[comp] = (c + hit, t + count)
+    return covered, total, by_comp
+
+
+def evaluate_xml(core_xml: str, other_xml: str) -> tuple[str, list[str]]:
+    """Evaluate gcovr XML reports against the 98% / 80% coverage floors."""
+    core_cov, core_tot, by_comp = xml_coverage(core_xml, "libs/")
+    other_cov, other_tot, _ = xml_coverage(other_xml, "apps/")
+    lines = ["gcovr compiled-line coverage vs policy (core/SDK >= 98%, other >= 80%):"]
+    failures: list[str] = []
+    core_pct = 100.0 * core_cov / core_tot if core_tot else 0.0
+    lines.append(f"  {'PASS' if core_pct >= CORE_FLOOR else 'FAIL'}  core-sdk      {core_pct:7.2f}%  floor 98%  ({core_cov}/{core_tot})")
+    if core_pct < CORE_FLOOR:
+        failures.append("core-sdk")
+    for comp in sorted(by_comp):
+        c, t = by_comp[comp]
+        pct = 100.0 * c / t if t else 0.0
+        lines.append(f"  {'PASS' if pct >= CORE_FLOOR else 'FAIL'}  {comp:<12}  {pct:7.2f}%  floor 98%  ({c}/{t})")
+        if pct < CORE_FLOOR:
+            failures.append(comp)
+    other_pct = 100.0 * other_cov / other_tot if other_tot else 0.0
+    lines.append(f"  {'PASS' if other_pct >= OTHER_FLOOR else 'FAIL'}  other         {other_pct:7.2f}%  floor 80%  ({other_cov}/{other_tot})")
+    if other_pct < OTHER_FLOOR:
+        failures.append("other")
+    if failures:
+        lines.append("Failing: " + ", ".join(failures))
+    else:
+        lines.append("All gcovr coverage floors met.")
+    return "\n".join(lines), failures
+
+
 def fetch_commit_statuses(commit: str) -> list[dict]:
     """Fetch GitHub commit statuses for the current git origin repository."""
     slug = subprocess.check_output(
@@ -109,11 +159,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--commit", default="HEAD")
     parser.add_argument("--statuses-json", type=str)
+    parser.add_argument("--xml-core", type=str)
+    parser.add_argument("--xml-other", type=str)
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
     if args.self_test:
         self_test()
         return 0
+    if args.xml_core and args.xml_other:
+        report, failures = evaluate_xml(args.xml_core, args.xml_other)
+        print(report)
+        return 1 if failures else 0
     if args.statuses_json:
         with open(args.statuses_json, encoding="utf-8") as fh:
             statuses = json.load(fh)

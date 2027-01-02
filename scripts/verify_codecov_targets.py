@@ -73,35 +73,38 @@ def check(codecov: str, workflow: str, claude_md: str) -> list[str]:
                 errors.append(f"codecov.yml status.{section_name}.{name} must use threshold 0%")
 
     flags = yaml_block(codecov, "flags", 0)
-    for flag, path in (("core-sdk", "libs/**"), ("other", "apps/**")):
+    for flag in ("core-sdk", "other"):
         block = yaml_block(flags, flag, 2)
-        if f'- "{path}"' not in block:
-            errors.append(f"codecov.yml flags.{flag} must cover {path}")
+        if "carryforward: false" not in block:
+            errors.append(f"codecov.yml flags.{flag} must set carryforward: false")
+        if "paths:" in block:
+            errors.append(
+                f"codecov.yml flags.{flag} must not set paths; Codecov injects "
+                "uncompiled repo files as 0% when flag paths are expanded"
+            )
 
-    comps = yaml_block(yaml_block(codecov, "component_management", 0),
-                       "individual_components", 2)
+    cm = yaml_block(codecov, "component_management", 0)
+    if "statuses:" in cm:
+        errors.append(
+            "codecov.yml component_management must not post component statuses; "
+            "they inject declaration-only headers and CMake files as 0%"
+        )
+    comps = yaml_block(cm, "individual_components", 2)
     found_libs = 0
     for item in re.split(r"(?=^    - component_id:)", comps, flags=re.M):
         if "- component_id:" not in item:
             continue
-        paths = re.findall(r'- "([^"]+)"', item.split("statuses:")[0])
-        target = re.search(r"target: (\d+)%", item.split("statuses:")[-1])
-        if not target:
-            errors.append("codecov.yml component is missing a statuses target")
-            continue
+        paths = re.findall(r'- "([^"]+)"', item)
         if any(p.startswith("libs/") for p in paths):
             found_libs += 1
-            if int(target.group(1)) != CORE_FLOOR:
-                errors.append(f"codecov.yml libs component must target {CORE_FLOOR}%")
-        elif any(p.startswith("apps/") for p in paths):
-            if int(target.group(1)) != OTHER_FLOOR:
-                errors.append(f"codecov.yml apps component must target {OTHER_FLOOR}%")
     if found_libs < 10:
         errors.append(f"codecov.yml must list all libs components (found {found_libs})")
 
     gen = workflow_step(workflow, "Generate coverage (gcovr)")
     if "if: always()" not in gen:
         errors.append("CI coverage generation must run with if: always() so XML reports are emitted for gap analysis")
+    if "set +e" not in gen:
+        errors.append("CI coverage generation must run both gcovr reports even when the core floor fails")
     core_cmd = gen.split("gcovr ")[1].split("gcovr ")[0] if gen.count("gcovr ") >= 2 else ""
     other_cmd = gen.split("gcovr ")[-1] if gen.count("gcovr ") >= 2 else ""
     if "--filter '../libs/'" not in core_cmd or f"--fail-under-line {CORE_FLOOR}" not in core_cmd:
@@ -151,30 +154,21 @@ def self_test() -> None:
         "        threshold: 0%\n"
         "flags:\n"
         "  core-sdk:\n"
-        "    paths:\n"
-        "      - \"libs/**\"\n"
+        "    carryforward: false\n"
         "  other:\n"
-        "    paths:\n"
-        "      - \"apps/**\"\n"
+        "    carryforward: false\n"
         "component_management:\n"
+        "  default_rules: {}\n"
         "  individual_components:\n"
         + "".join(
             f"    - component_id: m{i}\n"
             f"      paths:\n"
             f"        - \"libs/m{i}/**\"\n"
-            f"      statuses:\n"
-            f"        - type: project\n"
-            f"          target: 98%\n"
-            f"          threshold: 0%\n"
             for i in range(10)
         )
         + "    - component_id: apps\n"
         "      paths:\n"
         "        - \"apps/daemon/**\"\n"
-        "      statuses:\n"
-        "        - type: project\n"
-        "          target: 80%\n"
-        "          threshold: 0%\n"
     )
     wf = (
         "      - name: Configure CMake\n"
@@ -182,6 +176,7 @@ def self_test() -> None:
         "      - name: Generate coverage (gcovr)\n"
         "        if: always()\n"
         "        run: |\n"
+        "          set +e\n"
         "          gcovr --filter '../libs/' --fail-under-line 98 -o core.xml\n"
         "          gcovr --filter '../apps/daemon/' --fail-under-line 80 -o other.xml\n"
         "      - name: Upload core-sdk coverage to Codecov\n"

@@ -9,6 +9,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -104,7 +105,7 @@ private:
     std::map<ChunkKey, ChunkFetchOutcome> completed_;
     std::size_t max_cached_results_ = 64;
     std::size_t upstream_total_ = 0;
-    std::size_t coalesced_waiters_ = 0;
+    std::atomic<std::size_t> coalesced_waiters_{0};
     std::size_t cache_hits_ = 0;
 };
 

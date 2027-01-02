@@ -65,14 +65,15 @@ coverage:
     - "apps/browser_extension/**"
     - "apps/browser_extension_tests/**"
 
+# Flags are scoped by the two gated Cobertura XML uploads; do not set
+# flags.*.paths here. Codecov expands flag paths to every matching git file
+# (including CMake files, declaration-only headers and uncompiled platform
+# sources) and marks missing ones 0%, which diverges from the gcovr line
+# coverage measured on compiled code.
 flags:
   core-sdk:
-    paths:
-      - "libs/**"
     carryforward: false
   other:
-    paths:
-      - "apps/**"
     carryforward: false
 
 comment:
@@ -81,92 +82,53 @@ comment:
   require_changes: false
 
 component_management:
-  default_rules:
-    statuses:
-      - type: project
-        target: 80%
-        threshold: 0%
+  # Components are informational only. Codecov injects uncompiled files
+  # (declaration-only headers, CMake files, platform-gated sources) as 0%
+  # when computing component statuses, which is not the gcovr compiled-line
+  # denominator. Coverage floors are enforced by project/flag statuses and
+  # the CI gcovr --fail-under-line gates above.
+  default_rules: {}
   individual_components:
     - component_id: core
       name: core
       paths:
         - "libs/core/**"
-      statuses:
-        - type: project
-          target: 98%
-          threshold: 0%
     - component_id: protocols
       name: protocols
       paths:
         - "libs/protocols/**"
-      statuses:
-        - type: project
-          target: 98%
-          threshold: 0%
     - component_id: storage
       name: storage
       paths:
         - "libs/storage/**"
-      statuses:
-        - type: project
-          target: 98%
-          threshold: 0%
     - component_id: drives
       name: drives
       paths:
         - "libs/drives/**"
-      statuses:
-        - type: project
-          target: 98%
-          threshold: 0%
     - component_id: media
       name: media
       paths:
         - "libs/media/**"
-      statuses:
-        - type: project
-          target: 98%
-          threshold: 0%
     - component_id: connects
       name: connects
       paths:
         - "libs/connects/**"
-      statuses:
-        - type: project
-          target: 98%
-          threshold: 0%
     - component_id: common
       name: common
       paths:
         - "libs/common/**"
-      statuses:
-        - type: project
-          target: 98%
-          threshold: 0%
     - component_id: scheduler
       name: scheduler
       paths:
         - "libs/scheduler/**"
-      statuses:
-        - type: project
-          target: 98%
-          threshold: 0%
     - component_id: download
       name: download
       paths:
         - "libs/download/**"
-      statuses:
-        - type: project
-          target: 98%
-          threshold: 0%
     - component_id: task_files
       name: task_files
       paths:
         - "libs/task_files/**"
-      statuses:
-        - type: project
-          target: 98%
-          threshold: 0%
     - component_id: apps
       name: apps
       paths:
@@ -175,7 +137,3 @@ component_management:
         - "apps/swarmd/**"
         - "apps/market_updater/**"
         - "apps/crash_handler/**"
-      statuses:
-        - type: project
-          target: 80%
-          threshold: 0%
