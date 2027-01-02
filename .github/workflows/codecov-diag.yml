@@ -1,0 +1,37 @@
+name: Codecov Diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit SHA to inspect (default HEAD)
+        required: false
+        default: ""
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Query Codecov API
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+          SHA: ${{ inputs.sha || github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          token = os.environ["CODECOV_TOKEN"]
+          sha = os.environ["SHA"]
+          base = "https://api.codecov.io/api/v2/gh/cuihairu/falcon"
+          for path in ["", f"commit/{sha}/", "report/", f"report/?sha={sha}",
+                       f"totals/?sha={sha}", f"files/?sha={sha}",
+                       f"commit/{sha}/totals/"]:
+              url = base + "/" + path
+              req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as r:
+                      body = r.read().decode("utf-8")
+                      print("OK", url, len(body))
+                      print(body[:1500])
+              except Exception as e:
+                  print("ERR", url, e)
+          PY
