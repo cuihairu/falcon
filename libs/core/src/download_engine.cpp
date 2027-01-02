@@ -661,8 +661,6 @@ std::vector<BatchAddResult> DownloadEngine::add_tasks_detailed(
                 result.task_id = task->id();
                 result.status = BatchAddStatus::Created;
             }
-        } catch (const InvalidURLException&) {
-            result.status = BatchAddStatus::InvalidUrl;
         } catch (const UnsupportedProtocolException&) {
             result.status = BatchAddStatus::UnsupportedProtocol;
         } catch (const CapabilityDeniedException&) {
