@@ -115,14 +115,21 @@ def evaluate_xml(core_xml: str, other_xml: str) -> tuple[str, list[str]]:
     return "\n".join(lines), failures
 
 
+def origin_slug() -> str:
+    """Derive owner/repo from the local git origin URL (no GraphQL call)."""
+    url = subprocess.check_output(
+        ["git", "remote", "get-url", "origin"], text=True
+    ).strip()
+    match = re.search(r"(?:github\.com[:/])([^/]+/[^/]+?)(?:\.git)?$", url)
+    if not match:
+        raise ValueError(f"cannot derive GitHub slug from origin: {url}")
+    return match.group(1)
+
+
 def fetch_commit_statuses(commit: str) -> list[dict]:
     """Fetch GitHub commit statuses for the current git origin repository."""
-    slug = subprocess.check_output(
-        ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
-        text=True,
-    ).strip()
     out = subprocess.check_output(
-        ["gh", "api", f"repos/{slug}/commits/{commit}/status"],
+        ["gh", "api", f"repos/{origin_slug()}/commits/{commit}/status"],
         text=True,
     )
     return json.loads(out).get("statuses", [])
