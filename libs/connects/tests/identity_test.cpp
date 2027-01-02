@@ -159,10 +159,10 @@ TEST(ConnectsIdentityTest, UppercaseHexAndUnwritablePathsAreHandled) {
     EXPECT_EQ(upper.identity.public_key, original.identity.public_key);
     EXPECT_EQ(upper.identity.secret_key, original.identity.secret_key);
 
-    // A directory at the identity path cannot be opened for reading.
-    connects::IdentityLoadResult as_dir;
-    EXPECT_FALSE(connects::load_or_create_identity(dir.string(), as_dir));
-    EXPECT_NE(as_dir.note.find("cannot open identity file"), std::string::npos);
+    // An empty path yields an in-memory identity without persisting.
+    connects::IdentityLoadResult in_memory;
+    EXPECT_FALSE(connects::load_or_create_identity("", in_memory));
+    EXPECT_EQ(in_memory.note, "empty path: in-memory only");
 
     // A regular file as parent prevents persisting a newly generated identity.
     const auto blocking = dir / "blocking-file";

@@ -494,6 +494,13 @@ TEST(ProviderIsolationTest, ChildLoopHandlesValidAndMalformedFramesInProcess) {
         char* argv[] = {const_cast<char*>("child"), const_cast<char*>(allowed.c_str())};
         const int rc = falcon::run_provider_ipc_child(2, argv);
 
+        // Restore stdio before draining the pipe: STDOUT_FILENO still holds
+        // the duplicated write end, so reading to EOF would block otherwise.
+        EXPECT_EQ(::dup2(saved_in, STDIN_FILENO), STDIN_FILENO);
+        EXPECT_EQ(::dup2(saved_out, STDOUT_FILENO), STDOUT_FILENO);
+        ::close(saved_in);
+        ::close(saved_out);
+
         std::string output;
         char buf[1024];
         for (;;) {
@@ -505,10 +512,6 @@ TEST(ProviderIsolationTest, ChildLoopHandlesValidAndMalformedFramesInProcess) {
             output.append(buf, static_cast<std::size_t>(n));
         }
         ::close(out[0]);
-        EXPECT_EQ(::dup2(saved_in, STDIN_FILENO), STDIN_FILENO);
-        EXPECT_EQ(::dup2(saved_out, STDOUT_FILENO), STDOUT_FILENO);
-        ::close(saved_in);
-        ::close(saved_out);
         return std::make_pair(rc, output);
     };
 
