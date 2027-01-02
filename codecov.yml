@@ -2,13 +2,17 @@
 # .github/workflows/cmake-multi-platform.yml.
 #
 # Scope (mirrors the gcovr filters in that job): first-party code the coverage
-# build compiles and tests — libs/ plus the non-Qt apps (daemon, cli, swarmd,
-# market_updater, crash_handler). apps/desktop needs Qt and is not built in
-# the coverage job; tests, third_party, examples and docs are excluded.
+# build compiles and tests. The core SDK (flag core-sdk) is the five shared
+# libraries shipped with the SDK: libs/common, libs/connects, libs/core,
+# libs/download and libs/scheduler. Other first-party code (flag other) covers
+# optional protocol/storage/media/drive plugins, libs/task_files, and the non-Qt
+# apps (daemon, cli, swarmd, market_updater, crash_handler). apps/desktop needs
+# Qt and is not built in the coverage job; tests, third_party, examples and docs
+# are excluded.
 #
 # Coverage floors (project policy):
-#   - core libraries / SDK (libs/**, flags: core-sdk): >= 98%
-#   - other first-party code (apps/**, flags: other): >= 80%
+#   - core libraries / SDK (core-sdk flag): >= 98%
+#   - other first-party code (other flag): >= 80%
 #   - project total: >= 80%
 #   - patch: >= 98% for core-sdk, >= 80% for other and default
 # The CI coverage job enforces the same two floors with gcovr

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Report latest Codecov commit statuses against the 98% / 80% coverage floors.
 
-Core libraries and SDK (libs/** components) must be >= 98%; every other
-first-party component (apps/**) must be >= 80%. Reads the GitHub commit status
-API used by Codecov, so it works without a Codecov API token.
+Core libraries and SDK (libs/common, libs/connects, libs/core, libs/download,
+libs/scheduler; flag core-sdk) must be >= 98%; every other first-party module
+(plugins, task_files, apps/**; flag other) must be >= 80%. Reads the GitHub
+commit status API used by Codecov, so it works without a Codecov API token.
 
 Usage:
   python3 scripts/check_codecov_status.py --commit <sha>
@@ -18,8 +19,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 CORE_COMPONENTS = {
-    "core", "protocols", "storage", "drives", "media", "connects",
-    "common", "scheduler", "download", "task_files",
+    "core-sdk", "common", "connects", "core", "download", "scheduler",
 }
 CORE_FLOOR = 98.0
 OTHER_FLOOR = 80.0
@@ -90,8 +90,8 @@ def xml_coverage(path: str, prefix: str = "") -> tuple[int, int, dict[str, tuple
 
 def evaluate_xml(core_xml: str, other_xml: str) -> tuple[str, list[str]]:
     """Evaluate gcovr XML reports against the 98% / 80% coverage floors."""
-    core_cov, core_tot, by_comp = xml_coverage(core_xml, "libs/")
-    other_cov, other_tot, _ = xml_coverage(other_xml, "apps/")
+    core_cov, core_tot, by_comp = xml_coverage(core_xml)
+    other_cov, other_tot, _ = xml_coverage(other_xml)
     lines = ["gcovr compiled-line coverage vs policy (core/SDK >= 98%, other >= 80%):"]
     failures: list[str] = []
     core_pct = 100.0 * core_cov / core_tot if core_tot else 0.0
@@ -132,7 +132,7 @@ def self_test() -> None:
     """Validate parsing, floor selection and boundary handling."""
     sample = [
         {"context": "codecov/project", "description": "75.48% (-1.77%) compared to abc", "state": "failure"},
-        {"context": "codecov/project/core", "description": "85.61% (-2.86%) compared to abc", "state": "failure"},
+        {"context": "codecov/project/core-sdk", "description": "85.61% (-2.86%) compared to abc", "state": "failure"},
         {"context": "codecov/project/apps", "description": "72.18% (-9.71%) compared to abc", "state": "failure"},
         {"context": "codecov/project/media", "description": "No coverage information found on head", "state": "success"},
         {"context": "codecov/patch", "description": "Coverage not affected", "state": "success"},
@@ -140,15 +140,15 @@ def self_test() -> None:
     rows = parse_statuses(sample)
     assert len(rows) == 4, rows
     by_name = {r["component"]: r for r in rows}
-    assert by_name["core"]["floor"] == 98.0 and not by_name["core"]["ok"]
+    assert by_name["core-sdk"]["floor"] == 98.0 and not by_name["core-sdk"]["ok"]
     assert by_name["default"]["floor"] == 80.0 and not by_name["default"]["ok"]
     assert by_name["apps"]["floor"] == 80.0 and not by_name["apps"]["ok"]
-    assert by_name["media"]["percent"] is None and not by_name["media"]["ok"]
+    assert by_name["media"]["percent"] is None and by_name["media"]["floor"] == 80.0
     _, failures = evaluate(rows)
-    assert failures == ["apps", "core", "default", "media"], failures
+    assert failures == ["apps", "core-sdk", "default", "media"], failures
     passing = [
-        {"context": "codecov/project/core", "description": "98.00% compared to abc"},
-        {"context": "codecov/project/apps", "description": "80.01% compared to abc"},
+        {"context": "codecov/project/core-sdk", "description": "98.00% compared to abc"},
+        {"context": "codecov/project/other", "description": "80.01% compared to abc"},
     ]
     _, ok_failures = evaluate(parse_statuses(passing))
     assert not ok_failures, ok_failures

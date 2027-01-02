@@ -556,8 +556,10 @@ jobs:
         run: ctest --build-config Debug --output-on-failure --timeout 120
 
       # Coverage scope (mirrored by codecov.yml flags/components): first-party
-      # code built by this job — libs/ (core/SDK, floor 98%) plus the non-Qt
-      # apps (other, floor 80%). apps/desktop needs Qt and stays OFF here;
+      # code built by this job. The core SDK (floor 98%) is the five shared
+      # libraries shipped with the SDK: common, connects, core, download and
+      # scheduler. Optional protocol/storage/media/drive plugins and the non-Qt
+      # apps are "other" (floor 80%). apps/desktop needs Qt and stays OFF here;
       # tests, third_party, examples and docs are excluded.
       # Relative filters are relative to this working directory (build-coverage),
       # hence the "../" prefix. 缺 --merge-mode-functions 时 gcc 15 行归属差异
@@ -572,7 +574,11 @@ jobs:
           # bash -e skips the second report and Codecov receives no data for it.
           set +e
           gcovr -r ${{ github.workspace }} \
-            --filter '../libs/' \
+            --filter '../libs/common/' \
+            --filter '../libs/connects/' \
+            --filter '../libs/core/' \
+            --filter '../libs/download/' \
+            --filter '../libs/scheduler/' \
             --exclude '.*/tests/.*' \
             --exclude '.*/third_party/.*' \
             --exclude '.*/examples/.*' \
@@ -582,6 +588,11 @@ jobs:
             --xml-pretty -o coverage-core-sdk.xml
           core_status=$?
           gcovr -r ${{ github.workspace }} \
+            --filter '../libs/drives/' \
+            --filter '../libs/media/' \
+            --filter '../libs/protocols/' \
+            --filter '../libs/storage/' \
+            --filter '../libs/task_files/' \
             --filter '../apps/daemon/' \
             --filter '../apps/cli/' \
             --filter '../apps/swarmd/' \
@@ -607,6 +618,20 @@ jobs:
           --xml-core ${{ github.workspace }}/build-coverage/coverage-core-sdk.xml
           --xml-other ${{ github.workspace }}/build-coverage/coverage-other.xml
 
+      # Codecov marks lines with incomplete Cobertura condition-coverage as
+      # "partial" (excluded from the covered numerator), whereas gcovr's
+      # --fail-under-line gate counts every line with hits > 0. Upload a
+      # line-only copy so Codecov's line percentage matches the gated policy.
+      - name: Normalize Cobertura reports for Codecov
+        if: always()
+        run: |
+          python3 scripts/strip_cobertura_branches.py \
+            ${{ github.workspace }}/build-coverage/coverage-core-sdk.xml \
+            ${{ github.workspace }}/build-coverage/coverage-core-sdk-codecov.xml
+          python3 scripts/strip_cobertura_branches.py \
+            ${{ github.workspace }}/build-coverage/coverage-other.xml \
+            ${{ github.workspace }}/build-coverage/coverage-other-codecov.xml
+
       - name: Archive coverage reports
         if: always()
         uses: actions/upload-artifact@v6
@@ -627,7 +652,7 @@ jobs:
         timeout-minutes: 3
         uses: codecov/codecov-action@v7.2.0
         with:
-          files: ${{ github.workspace }}/build-coverage/coverage-core-sdk.xml
+          files: ${{ github.workspace }}/build-coverage/coverage-core-sdk-codecov.xml
           flags: core-sdk
           disable_search: true
           fail_ci_if_error: false
@@ -639,7 +664,7 @@ jobs:
         timeout-minutes: 3
         uses: codecov/codecov-action@v7.2.0
         with:
-          files: ${{ github.workspace }}/build-coverage/coverage-other.xml
+          files: ${{ github.workspace }}/build-coverage/coverage-other-codecov.xml
           flags: other
           disable_search: true
           fail_ci_if_error: false

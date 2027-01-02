@@ -30,6 +30,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <vector>
 
 // 脚本化原始 HTTP 服务器（见文件尾）的跨平台 socket 头；
 // falcon_daemon_rpc_client_tests 在 Windows CI 同样编译
@@ -823,5 +825,56 @@ TEST_F(JsonRpcClientTest, CallFailsWhenCurlInitInjected) {
 }
 
 #endif  // FALCON_FAILURE_INJECTION
+
+// Cover the typed convenience wrappers' transport/business/decode failure
+// classification on the HTTP JSON-RPC client.
+TEST_F(JsonRpcClientTest, TypedCreateTaskAndQueryTaskStateErrorClassification) {
+    using namespace falcon::daemon::rpc;
+    const auto http_response = [](const std::string& body) {
+        return "HTTP/1.1 200 OK\r\nContent-Length: " +
+               std::to_string(body.size()) + "\r\n\r\n" + body;
+    };
+    CreateTaskCommand command;
+    command.sources = {"test://typed-error"};
+
+    // create_task: non-gid result -> Business -32600
+    {
+        ScriptHttpServer server(http_response("{\"result\":123}"));
+        ASSERT_NE(server.port(), 0);
+        auto scripted = make_scripted_client(server);
+        const auto result = scripted.create_task(command);
+        ASSERT_TRUE(std::holds_alternative<RpcFailure>(result));
+        EXPECT_EQ(std::get<RpcFailure>(result).kind, RpcFailure::Kind::Business);
+        EXPECT_EQ(std::get<RpcFailure>(result).code, -32600);
+    }
+    // create_task: transport error (-32000) -> Transport
+    {
+        ScriptHttpServer server(http_response(
+            "{\"error\":{\"code\":-32000,\"message\":\"offline\"}}"));
+        ASSERT_NE(server.port(), 0);
+        auto scripted = make_scripted_client(server);
+        const auto result = scripted.create_task(command);
+        ASSERT_TRUE(std::holds_alternative<RpcFailure>(result));
+        EXPECT_EQ(std::get<RpcFailure>(result).kind, RpcFailure::Kind::Transport);
+        EXPECT_EQ(std::get<RpcFailure>(result).code, -32000);
+    }
+    // query_task_state: -32000 -> Transport, -32601 -> Business, bad payload -> Decode
+    for (const auto& [body, expected_kind, expected_code] : std::vector<
+             std::tuple<std::string, RpcFailure::Kind, int>>{
+             {"{\"error\":{\"code\":-32000,\"message\":\"offline\"}}",
+              RpcFailure::Kind::Transport, -32000},
+             {"{\"error\":{\"code\":-32601,\"message\":\"bad method\"}}",
+              RpcFailure::Kind::Business, -32601},
+             {"{\"result\":{\"gid\":\"0000000000000001\",\"status\":\"unknown\"}}",
+              RpcFailure::Kind::Decode, -32603}}) {
+        ScriptHttpServer server(http_response(body));
+        ASSERT_NE(server.port(), 0);
+        auto scripted = make_scripted_client(server);
+        const auto result = scripted.query_task_state("0000000000000001");
+        ASSERT_TRUE(std::holds_alternative<RpcFailure>(result));
+        EXPECT_EQ(std::get<RpcFailure>(result).kind, expected_kind);
+        EXPECT_EQ(std::get<RpcFailure>(result).code, expected_code);
+    }
+}
 
 } // namespace

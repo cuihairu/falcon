@@ -426,3 +426,57 @@ TEST(SdkCAbiTest, ExhaustiveEntryPointAndValidationPaths) {
         reinterpret_cast<falcon_sdk_task_snapshot*>(short_items), 1, 16};
     EXPECT_NO_THROW(falcon_sdk_snapshot_array_free(short_array));
 }
+
+namespace {
+
+struct CapturedError {
+    int count = 0;
+    std::string message;
+};
+
+void FALCON_SDK_CALL capture_error(std::uint64_t, const falcon_sdk_str* text,
+                                   void* user_data) {
+    auto* captured = static_cast<CapturedError*>(user_data);
+    ++captured->count;
+    if (text && text->data && text->size > 0) {
+        captured->message.assign(text->data, text->size);
+    }
+}
+
+}  // namespace
+
+TEST(SdkCAbiTest, MultibyteUtf8AndErrorCallbackBridge) {
+    EngineGuard guard{falcon_sdk_engine_create(nullptr, nullptr)};
+    ASSERT_NE(guard.engine, nullptr);
+
+    CapturedError captured;
+    falcon_sdk_callbacks callbacks{};
+    callbacks.size = sizeof(callbacks);
+    callbacks.on_error = &capture_error;
+    callbacks.user_data = &captured;
+    std::int32_t err = FALCON_SDK_OK;
+    falcon_sdk_listener* listener =
+        falcon_sdk_engine_register_callbacks(guard.engine, &callbacks, &err);
+    ASSERT_NE(listener, nullptr);
+
+    // Valid 3-byte (CJK) and 4-byte (emoji) UTF-8 sequences must be accepted.
+    const falcon_sdk_str url = view("http://127.0.0.1:1/\xe6\x96\x87\xe4\xbb\xb6.bin");
+    falcon_sdk_task_options options{};
+    options.size = sizeof(options);
+    options.output_directory = view(".");
+    options.output_filename = view("\xf0\x9f\x9a\x80.bin");
+    std::uint64_t task_id = 0;
+    ASSERT_EQ(falcon_sdk_engine_add_task(guard.engine, &url, &options, &task_id),
+              FALCON_SDK_OK);
+    ASSERT_NE(task_id, 0u);
+    EXPECT_EQ(falcon_sdk_engine_start_task(guard.engine, task_id), FALCON_SDK_OK);
+    EXPECT_EQ(falcon_sdk_engine_wait_all(guard.engine), FALCON_SDK_OK);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (captured.count == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    falcon_sdk_engine_unregister_callbacks(guard.engine, listener);
+    EXPECT_GT(captured.count, 0);
+    EXPECT_FALSE(captured.message.empty());
+}

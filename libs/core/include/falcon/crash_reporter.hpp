@@ -30,13 +30,17 @@ bool cleanup_crash_reports(const std::filesystem::path& directory,
                            int max_total_mb,
                            std::string* error = nullptr);
 
-#if defined(_WIN32) && FALCON_FAILURE_INJECTION
-/// Test-only Windows crash-path entry points. They exercise the minidump
-/// request and exception filter without terminating the calling process.
+#if FALCON_FAILURE_INJECTION
+/// Test-only crash-path entry points. They exercise the minidump / POSIX
+/// report serialization paths without terminating the calling process.
 /// Compiled only when failure injection is enabled (test builds).
 namespace detail {
+#if defined(_WIN32)
 void request_minidump_for_test(bool use_missing_handler = false);
 void crash_exception_filter_for_test();
+#else
+void write_posix_crash_report_for_test(int signal);
+#endif
 }  // namespace detail
 #endif
 

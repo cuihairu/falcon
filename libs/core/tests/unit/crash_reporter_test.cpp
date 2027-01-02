@@ -15,6 +15,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+#include <csignal>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -247,6 +248,60 @@ TEST(CrashReporterTest, CleanupRejectsNonDirectoryAndIgnoresNonCrashFiles) {
 
     fs::remove_all(base, ec);
 }
+
+#if !defined(_WIN32) && FALCON_FAILURE_INJECTION
+TEST(CrashReporterTest, PosixReportSerializerSanitizesNameAndWritesFrames) {
+    const auto dir = fs::temp_directory_path() /
+        ("falcon-posix-report-test-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+
+    falcon::CrashReporterConfig config;
+    config.report_directory = dir;
+    config.process_name = "falcon/probe:name";
+    std::string error;
+    ASSERT_TRUE(falcon::install_crash_reporter(config, &error)) << error;
+
+    falcon::detail::write_posix_crash_report_for_test(SIGABRT);
+    falcon::detail::write_posix_crash_report_for_test(SIGSEGV);
+
+    const auto reports = dumps_in(dir);
+    ASSERT_EQ(reports.size(), 2u);
+    for (const auto& report : reports) {
+        std::ifstream input(report);
+        ASSERT_TRUE(input.good());
+        std::ostringstream body;
+        body << input.rdbuf();
+        const std::string text = body.str();
+        EXPECT_NE(text.find("\"schema\": \"falcon-posix-crash/1\""), std::string::npos);
+        EXPECT_NE(text.find("\"process\": \"falcon_probe_name\""), std::string::npos);
+        EXPECT_NE(text.find("\"frames\": [\"0x"), std::string::npos);
+        EXPECT_TRUE(text.find("\"signal_name\": \"SIGABRT\"") != std::string::npos ||
+                    text.find("\"signal_name\": \"SIGSEGV\"") != std::string::npos);
+        struct stat info {};
+        ASSERT_EQ(::stat(report.c_str(), &info), 0);
+        EXPECT_EQ(info.st_mode & 0777, 0600);
+    }
+    falcon::shutdown_crash_reporter();
+    fs::remove_all(dir, ec);
+}
+
+TEST(CrashReporterTest, PosixInstallRejectsEmptyProcessName) {
+    const auto dir = fs::temp_directory_path() /
+        ("falcon-posix-empty-name-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    falcon::CrashReporterConfig config;
+    config.report_directory = dir;
+    config.process_name.clear();
+    std::string error;
+    EXPECT_FALSE(falcon::install_crash_reporter(config, &error));
+    EXPECT_NE(error.find("process name is empty"), std::string::npos);
+    falcon::shutdown_crash_reporter();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+#endif
 
 #if defined(_WIN32) && FALCON_FAILURE_INJECTION
 TEST(CrashReporterTest, WindowsMinidumpRequestAndExceptionFilterDoNotCrashProcess) {

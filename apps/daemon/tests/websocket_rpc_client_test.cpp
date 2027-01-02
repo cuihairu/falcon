@@ -326,6 +326,47 @@ TEST(ProgressNotificationCodecTest, AcceptsOptionalStatusAndUnknownFields) {
     EXPECT_FALSE(std::get<TaskProgressNotification>(decoded).state.has_value());
 }
 
+TEST(ProgressNotificationCodecTest, AcceptsNumericCountersAndRejectsInvalidShapes) {
+    using namespace falcon::daemon::rpc;
+    using falcon::daemon::rpc::RpcFailure;
+
+    const auto numeric = decode_progress_notification_params(
+        json::array({{{"gid", "task"}, {"progress", 0.75},
+                      {"totalLength", 100u}, {"completedLength", 50},
+                      {"downloadSpeed", 25u}, {"status", "active"}}}));
+    ASSERT_TRUE(std::holds_alternative<TaskProgressNotification>(numeric));
+    const auto& n = std::get<TaskProgressNotification>(numeric);
+    EXPECT_EQ(n.total_bytes, 100u);
+    EXPECT_EQ(n.completed_bytes, 50u);
+    EXPECT_EQ(n.download_bytes_per_second, 25u);
+    ASSERT_TRUE(n.state.has_value());
+    EXPECT_EQ(*n.state, "active");
+
+    for (const auto& params : std::vector<json>{
+             json::object(), json::array(), json::array({1}),
+             json::array({{{"progress", 0.5}}})}) {
+        const auto decoded = decode_progress_notification_params(params);
+        ASSERT_TRUE(std::holds_alternative<RpcFailure>(decoded));
+        EXPECT_EQ(std::get<RpcFailure>(decoded).code, -32603);
+    }
+    auto bad_progress = json::array({{{"gid", "task"},
+                                     {"totalLength", "0"},
+                                     {"completedLength", "0"},
+                                     {"downloadSpeed", "0"}}});
+    const auto progress_failure = decode_progress_notification_params(bad_progress);
+    ASSERT_TRUE(std::holds_alternative<RpcFailure>(progress_failure));
+    EXPECT_NE(std::get<RpcFailure>(progress_failure).message.find("progress must be a number"),
+              std::string::npos);
+
+    auto bad_status = json::array({{{"gid", "task"}, {"progress", 0.5},
+                                    {"totalLength", "0"}, {"completedLength", "0"},
+                                    {"downloadSpeed", "0"}, {"status", 42}}});
+    const auto status_failure = decode_progress_notification_params(bad_status);
+    ASSERT_TRUE(std::holds_alternative<RpcFailure>(status_failure));
+    EXPECT_NE(std::get<RpcFailure>(status_failure).message.find("status must be a string"),
+              std::string::npos);
+}
+
 TEST(ProgressNotificationCodecTest, RejectsMalformedCountersAndProgress) {
     using namespace falcon::daemon::rpc;
     const auto valid = json::array({{{"gid", "task"}, {"progress", 0.5},
@@ -768,5 +809,130 @@ TEST_F(WsRpcClientTest, SetUrlRedirectsToNewServer) {
 }
 
 // IPv6 字面量解析（[::1]:port）+ set_url 换回后恢复
+
+// Cover the protocol-independent convenience wrappers on WebSocketRpcClient:
+// create_task command shaping, transport/business error classification, and
+// query_task_state decoding including numeric counter variants.
+TEST(WsRpcClientEdge, CreateTaskAndQueryTaskStateCoverAllBranches) {
+    using falcon::daemon::rpc::CreateTaskCommand;
+    using falcon::daemon::rpc::CreateTaskResult;
+    using falcon::daemon::rpc::RpcFailure;
+    using falcon::daemon::rpc::TaskState;
+    using falcon::daemon::rpc::WebSocketRpcClient;
+
+    RawWsServer raw;
+    std::function<json(const json&)> responder = [](const json& req) {
+        return json{{"jsonrpc", "2.0"}, {"id", req["id"]}, {"result", "1a2b"}}.dump();
+    };
+    raw.on_request = [&responder](const json& req) { return responder(req); };
+
+    WebSocketRpcClient client(raw_client_config(raw.url()));
+    ASSERT_TRUE(client.connect());
+
+    CreateTaskCommand empty;
+    const auto empty_result = client.create_task(empty);
+    ASSERT_TRUE(std::holds_alternative<RpcFailure>(empty_result));
+    const auto& empty_failure = std::get<RpcFailure>(empty_result);
+    EXPECT_EQ(empty_failure.kind, RpcFailure::Kind::Protocol);
+    EXPECT_EQ(empty_failure.code, -32602);
+
+    CreateTaskCommand full;
+    full.sources = {"https://example.invalid/a.bin", "https://example.invalid/b.bin"};
+    full.output_directory = "/tmp/falcon-out";
+    full.output_filename = "a.bin";
+    full.max_connections_per_source = 8;
+    const auto created = client.create_task(full);
+    ASSERT_TRUE(std::holds_alternative<CreateTaskResult>(created));
+    EXPECT_EQ(std::get<CreateTaskResult>(created).task_id, "1a2b");
+
+    json create_params;
+    for (const auto& m : raw.messages()) {
+        if (m.opcode != WS_OP_TEXT) continue;
+        const json req = json::parse(m.payload);
+        if (req.value("method", "") == "falcon.task.create") create_params = req["params"];
+    }
+    EXPECT_EQ(create_params,
+              json::array({json(full.sources),
+                           json{{"dir", full.output_directory},
+                                {"out", full.output_filename},
+                                {"max-connection-per-server", "8"}}}));
+
+    // Non-gid result is a business error; transport error (-32000) maps to Transport.
+    responder = [](const json& req) {
+        return json{{"jsonrpc", "2.0"}, {"id", req["id"]}, {"result", 123}}.dump();
+    };
+    const auto bad_gid = client.create_task(full);
+    ASSERT_TRUE(std::holds_alternative<RpcFailure>(bad_gid));
+    EXPECT_EQ(std::get<RpcFailure>(bad_gid).kind, RpcFailure::Kind::Business);
+    EXPECT_EQ(std::get<RpcFailure>(bad_gid).code, -32600);
+
+    responder = [](const json& req) {
+        return json{{"jsonrpc", "2.0"},
+                    {"id", req["id"]},
+                    {"error", json{{"code", -32000}, {"message", "offline"}}}}
+            .dump();
+    };
+    const auto transport_failure = client.create_task(full);
+    ASSERT_TRUE(std::holds_alternative<RpcFailure>(transport_failure));
+    EXPECT_EQ(std::get<RpcFailure>(transport_failure).kind, RpcFailure::Kind::Transport);
+
+    const auto transport_state = client.query_task_state("1a2b");
+    ASSERT_TRUE(std::holds_alternative<RpcFailure>(transport_state));
+    EXPECT_EQ(std::get<RpcFailure>(transport_state).kind, RpcFailure::Kind::Transport);
+
+    responder = [](const json& req) {
+        return json{{"jsonrpc", "2.0"},
+                    {"id", req["id"]},
+                    {"error", json{{"code", -32601}, {"message", "bad method"}}}}
+            .dump();
+    };
+    const auto business_state = client.query_task_state("1a2b");
+    ASSERT_TRUE(std::holds_alternative<RpcFailure>(business_state));
+    EXPECT_EQ(std::get<RpcFailure>(business_state).kind, RpcFailure::Kind::Business);
+
+    responder = [](const json& req) {
+        return json{{"jsonrpc", "2.0"},
+                    {"id", req["id"]},
+                    {"result", json{{"gid", "1a2b"}, {"status", "unknown-state"}}}}
+            .dump();
+    };
+    const auto decode_failure = client.query_task_state("1a2b");
+    ASSERT_TRUE(std::holds_alternative<RpcFailure>(decode_failure));
+    EXPECT_EQ(std::get<RpcFailure>(decode_failure).kind, RpcFailure::Kind::Decode);
+    EXPECT_EQ(std::get<RpcFailure>(decode_failure).code, -32603);
+
+    // Unsigned / integer / string counters and optional numSeeders.
+    responder = [](const json& req) {
+        return json{{"jsonrpc", "2.0"},
+                    {"id", req["id"]},
+                    {"result", json{{"gid", "1a2b"},
+                                    {"status", "active"},
+                                    {"totalLength", 1024u},
+                                    {"completedLength", 512},
+                                    {"downloadSpeed", "128"},
+                                    {"numSeeders", "3"}}}}
+            .dump();
+    };
+    const auto state = client.query_task_state("1a2b");
+    ASSERT_TRUE(std::holds_alternative<TaskState>(state));
+    const auto& decoded = std::get<TaskState>(state);
+    EXPECT_EQ(decoded.task_id, "1a2b");
+    EXPECT_EQ(decoded.state, "active");
+    EXPECT_EQ(decoded.total_bytes, 1024u);
+    EXPECT_EQ(decoded.completed_bytes, 512u);
+    EXPECT_EQ(decoded.download_bytes_per_second, 128u);
+    ASSERT_TRUE(decoded.peer_count.has_value());
+    EXPECT_EQ(*decoded.peer_count, 3u);
+
+    // A null result is decoded as an invalid TaskState payload.
+    responder = [](const json& req) {
+        return json{{"jsonrpc", "2.0"}, {"id", req["id"]}, {"result", nullptr}}.dump();
+    };
+    const auto null_state = client.query_task_state("1a2b");
+    ASSERT_TRUE(std::holds_alternative<RpcFailure>(null_state));
+    EXPECT_EQ(std::get<RpcFailure>(null_state).code, -32603);
+
+    client.disconnect();
+}
 
 } // namespace

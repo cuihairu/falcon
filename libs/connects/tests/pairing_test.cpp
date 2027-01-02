@@ -217,3 +217,139 @@ TEST(ConnectsPairingTest, RepeatedWrongCodesLockNonce) {
     EXPECT_EQ(responder.respond(invitation, "locked-code", response, result),
               connects::PairingStatus::kAlreadyUsed);
 }
+
+TEST(ConnectsPairingTest, StatusMessagesAndCodeNormalization) {
+    EXPECT_EQ(connects::pairing_status_message(connects::PairingStatus::kOk), "ok");
+    EXPECT_EQ(connects::pairing_status_message(connects::PairingStatus::kBadCodeFormat),
+              "invalid pairing code");
+    EXPECT_EQ(connects::pairing_status_message(connects::PairingStatus::kExpired),
+              "pairing invitation expired");
+    EXPECT_EQ(connects::pairing_status_message(connects::PairingStatus::kAlreadyUsed),
+              "pairing nonce already used");
+    EXPECT_EQ(connects::pairing_status_message(connects::PairingStatus::kConfirmationFailed),
+              "pairing confirmation failed");
+    EXPECT_EQ(connects::pairing_status_message(connects::PairingStatus::kIdentityRejected),
+              "device identity rejected");
+    EXPECT_EQ(connects::pairing_status_message(connects::PairingStatus::kBadVersion),
+              "unsupported pairing version");
+    EXPECT_EQ(connects::pairing_status_message(connects::PairingStatus::kBadFrame),
+              "malformed pairing frame");
+    EXPECT_EQ(connects::pairing_status_message(connects::PairingStatus::kWrongState),
+              "unexpected pairing state");
+    EXPECT_EQ(connects::pairing_status_message(connects::PairingStatus::kCrypto),
+              "cryptographic operation failed");
+    EXPECT_EQ(connects::normalize_pairing_code(" flcn-ab12 CD34! "), "FLCNAB12CD34");
+    EXPECT_TRUE(connects::normalize_pairing_code("  ---  ").empty());
+}
+
+TEST(ConnectsPairingTest, InitiatorRejectsInvalidStatesAndFrames) {
+    const auto alice = make_identity();
+    const auto bob = make_identity();
+    auto [clock, now] = make_clock(3000000);
+    (void)clock;
+    connects::PairingInitiator initiator(alice, std::chrono::seconds(10), now);
+    connects::PairingInvitation invitation;
+    EXPECT_EQ(initiator.create_invitation("!!!", invitation),
+              connects::PairingStatus::kBadCodeFormat);
+
+    connects::PairingResult early_result;
+    EXPECT_EQ(initiator.complete({}, early_result),
+              connects::PairingStatus::kAlreadyUsed);
+
+    ASSERT_EQ(initiator.create_invitation("abcd-1234", invitation),
+              connects::PairingStatus::kOk);
+    EXPECT_EQ(initiator.create_invitation("abcd-1234", invitation),
+              connects::PairingStatus::kWrongState);
+
+    connects::PairingResponder responder(bob, now);
+    connects::PairingResponse response;
+    connects::PairingResult responder_result;
+    ASSERT_EQ(responder.respond(invitation, "ABCD-1234", response, responder_result),
+              connects::PairingStatus::kOk);
+
+    auto bad_version = response;
+    bad_version.version += 1;
+    EXPECT_EQ(initiator.complete(bad_version, early_result),
+              connects::PairingStatus::kBadVersion);
+    auto bad_nonce = response;
+    bad_nonce.nonce[0] ^= 1;
+    EXPECT_EQ(initiator.complete(bad_nonce, early_result),
+              connects::PairingStatus::kWrongState);
+    auto bad_expiry = response;
+    bad_expiry.expires_at_ms += 1;
+    EXPECT_EQ(initiator.complete(bad_expiry, early_result),
+              connects::PairingStatus::kBadFrame);
+    auto zero_peer = response;
+    zero_peer.responder_public_key.fill(0);
+    EXPECT_EQ(initiator.complete(zero_peer, early_result),
+              connects::PairingStatus::kBadFrame);
+    auto bad_signature = response;
+    bad_signature.signature[0] ^= 1;
+    EXPECT_EQ(initiator.complete(bad_signature, early_result),
+              connects::PairingStatus::kIdentityRejected);
+    auto bad_proof = response;
+    bad_proof.proof[0] ^= 1;
+    EXPECT_EQ(initiator.complete(bad_proof, early_result),
+              connects::PairingStatus::kConfirmationFailed);
+
+    // Advance past expiry before completing the still-pending invitation.
+    *clock += 20000;
+    EXPECT_EQ(initiator.complete(response, early_result),
+              connects::PairingStatus::kExpired);
+    EXPECT_FALSE(initiator.is_pending());
+}
+
+TEST(ConnectsPairingTest, ResponderRejectsMalformedAndReplayedInvitations) {
+    const auto alice = make_identity();
+    const auto bob = make_identity();
+    auto [clock, now] = make_clock(4000000);
+    (void)clock;
+    connects::PairingInitiator initiator(alice, std::chrono::seconds(10), now);
+    connects::PairingInvitation invitation;
+    ASSERT_EQ(initiator.create_invitation("wxyz-9876", invitation),
+              connects::PairingStatus::kOk);
+
+    connects::PairingResponder responder(bob, now);
+    connects::PairingResponse response;
+    connects::PairingResult result;
+
+    auto bad_version = invitation;
+    bad_version.version += 1;
+    EXPECT_EQ(responder.respond(bad_version, "WXYZ-9876", response, result),
+              connects::PairingStatus::kBadVersion);
+    auto zero_nonce = invitation;
+    zero_nonce.nonce.fill(0);
+    EXPECT_EQ(responder.respond(zero_nonce, "WXYZ-9876", response, result),
+              connects::PairingStatus::kBadFrame);
+    auto zero_key = invitation;
+    zero_key.initiator_public_key.fill(0);
+    EXPECT_EQ(responder.respond(zero_key, "WXYZ-9876", response, result),
+              connects::PairingStatus::kBadFrame);
+    EXPECT_EQ(responder.respond(invitation, "WXYZ-9876", response, result),
+              connects::PairingStatus::kOk);
+    EXPECT_EQ(responder.respond(invitation, "WXYZ-9876", response, result),
+              connects::PairingStatus::kAlreadyUsed);
+
+    // Self-pairing and invalid initiator signature are rejected before code use.
+    connects::PairingInitiator self_initiator(bob, std::chrono::seconds(10), now);
+    connects::PairingInvitation self_invitation;
+    ASSERT_EQ(self_initiator.create_invitation("self-0001", self_invitation),
+              connects::PairingStatus::kOk);
+    EXPECT_EQ(responder.respond(self_invitation, "SELF-0001", response, result),
+              connects::PairingStatus::kIdentityRejected);
+
+    // Fresh invitation: tampered signature is rejected before expiry.
+    *clock += 20000;
+    connects::PairingInitiator late_initiator(alice, std::chrono::seconds(10), now);
+    connects::PairingInvitation late;
+    ASSERT_EQ(late_initiator.create_invitation("late-0003", late),
+              connects::PairingStatus::kOk);
+    auto bad_sig = late;
+    bad_sig.signature[0] ^= 1;
+    EXPECT_EQ(responder.respond(bad_sig, "LATE-0003", response, result),
+              connects::PairingStatus::kIdentityRejected);
+
+    *clock += 20000;
+    EXPECT_EQ(responder.respond(late, "LATE-0003", response, result),
+              connects::PairingStatus::kExpired);
+}

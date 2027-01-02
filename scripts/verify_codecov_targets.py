@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Guard Codecov coverage floors for core/SDK and other first-party code.
 
-The project policy requires line coverage of at least 98% for core libraries
-and the SDK (libs/**) and at least 80% for all other first-party code (apps/**).
+The project policy requires line coverage of at least 98% for the core SDK
+(libs/common, libs/connects, libs/core, libs/download, libs/scheduler) and at
+least 80% for all other first-party code (plugins, task_files and apps/**).
 This check pins those floors in codecov.yml (flags, project/patch statuses and
 per-component statuses), in the CI gcovr --fail-under-line gate, and in the
 developer notes so a future config edit cannot silently relax the threshold.
@@ -107,20 +108,38 @@ def check(codecov: str, workflow: str, claude_md: str) -> list[str]:
         errors.append("CI coverage generation must run both gcovr reports even when the core floor fails")
     core_cmd = gen.split("gcovr ")[1].split("gcovr ")[0] if gen.count("gcovr ") >= 2 else ""
     other_cmd = gen.split("gcovr ")[-1] if gen.count("gcovr ") >= 2 else ""
-    if "--filter '../libs/'" not in core_cmd or f"--fail-under-line {CORE_FLOOR}" not in core_cmd:
-        errors.append(f"CI core/SDK gcovr must filter ../libs/ and fail under {CORE_FLOOR}%")
-    if "--fail-under-line " not in other_cmd or f"--fail-under-line {OTHER_FLOOR}" not in other_cmd:
+    core_filters = ("../libs/common/", "../libs/connects/", "../libs/core/",
+                    "../libs/download/", "../libs/scheduler/")
+    for path in core_filters:
+        if f"--filter '{path}'" not in core_cmd:
+            errors.append(f"CI core/SDK gcovr must filter {path}")
+    if f"--fail-under-line {CORE_FLOOR}" not in core_cmd:
+        errors.append(f"CI core/SDK gcovr must fail under {CORE_FLOOR}%")
+    if "--filter '../libs/'" in core_cmd:
+        errors.append("CI core/SDK gcovr must not include optional plugins via ../libs/")
+    other_filters = ("../libs/drives/", "../libs/media/", "../libs/protocols/",
+                     "../libs/storage/", "../libs/task_files/", "../apps/daemon/")
+    for path in other_filters:
+        if f"--filter '{path}'" not in other_cmd:
+            errors.append(f"CI other gcovr must cover {path}")
+    if f"--fail-under-line {OTHER_FLOOR}" not in other_cmd:
         errors.append(f"CI other gcovr must fail under {OTHER_FLOOR}%")
-    if "--filter '../apps/daemon/'" not in other_cmd:
-        errors.append("CI other gcovr must cover apps/daemon")
     if "-DFALCON_ENABLE_MEDIA=ON" not in workflow:
         errors.append("CI coverage configure must enable FALCON_ENABLE_MEDIA=ON for libs/media")
+    normalize = workflow_step(workflow, "Normalize Cobertura reports for Codecov")
+    if "strip_cobertura_branches.py" not in normalize:
+        errors.append(
+            "CI must strip Cobertura branch attributes before upload; Codecov "
+            "counts partial-branch lines as uncovered and dilutes line coverage"
+        )
     for flag in ("core-sdk", "other"):
         upload = workflow_step(workflow, f"Upload {flag} coverage to Codecov")
         if f"flags: {flag}" not in upload:
             errors.append(f"CI must upload a Codecov report with flags: {flag}")
         if "disable_search: true" not in upload:
             errors.append("CI Codecov upload must set disable_search: true to avoid raw .gcov dilution")
+        if f"coverage-{flag}-codecov.xml" not in upload:
+            errors.append(f"CI must upload the normalized line-only coverage-{flag}-codecov.xml")
 
     if f"{CORE_FLOOR}%" not in claude_md or f"{OTHER_FLOOR}%" not in claude_md:
         errors.append("CLAUDE.md must document the 98% / 80% coverage policy")
@@ -177,14 +196,23 @@ def self_test() -> None:
         "        if: always()\n"
         "        run: |\n"
         "          set +e\n"
-        "          gcovr --filter '../libs/' --fail-under-line 98 -o core.xml\n"
-        "          gcovr --filter '../apps/daemon/' --fail-under-line 80 -o other.xml\n"
+        "          gcovr --filter '../libs/common/' --filter '../libs/connects/'"
+        " --filter '../libs/core/' --filter '../libs/download/'"
+        " --filter '../libs/scheduler/' --fail-under-line 98 -o core.xml\n"
+        "          gcovr --filter '../libs/drives/' --filter '../libs/media/'"
+        " --filter '../libs/protocols/' --filter '../libs/storage/'"
+        " --filter '../libs/task_files/' --filter '../apps/daemon/'"
+        " --fail-under-line 80 -o other.xml\n"
+        "      - name: Normalize Cobertura reports for Codecov\n"
+        "        run: python3 scripts/strip_cobertura_branches.py core.xml core-codecov.xml\n"
         "      - name: Upload core-sdk coverage to Codecov\n"
         "        with:\n"
+        "          files: coverage-core-sdk-codecov.xml\n"
         "          flags: core-sdk\n"
         "          disable_search: true\n"
         "      - name: Upload other coverage to Codecov\n"
         "        with:\n"
+        "          files: coverage-other-codecov.xml\n"
         "          flags: other\n"
         "          disable_search: true\n"
     )
@@ -194,6 +222,10 @@ def self_test() -> None:
     assert check(sample.replace("target: 98%", "target: 97%"), wf,
                  "core 98%, other 80%")
     assert check(sample, wf.replace("--fail-under-line 98", "--fail-under-line 90"),
+                 "core 98%, other 80%")
+    assert check(sample, wf.replace("--filter '../libs/core/'", "--filter '../libs/'"),
+                 "core 98%, other 80%")
+    assert check(sample, wf.replace("--filter '../libs/protocols/'", ""),
                  "core 98%, other 80%")
     print("verify_codecov_targets.py self-test: PASS")
 

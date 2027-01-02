@@ -161,3 +161,35 @@ TEST(ConnectsChannelTest, DestructionClosesLinkOnce) {
     EXPECT_EQ(close_at_alice, 1);
     EXPECT_EQ(close_at_bob, 1);
 }
+
+TEST(ConnectsChannelTest, MoveAssignmentClosesPreviousLinkAndZeroKeysCannotPair) {
+    const auto paired = pair_devices();
+    const auto alice_config =
+        connects::make_channel_config(paired.alice, paired.alice_result);
+    const auto bob_config =
+        connects::make_channel_config(paired.bob, paired.bob_result);
+
+    auto [first, first_peer] =
+        connects::make_loopback_channel_pair(alice_config, bob_config);
+    auto [second, second_peer] =
+        connects::make_loopback_channel_pair(alice_config, bob_config);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+
+    int closed_first = 0;
+    first->set_close_handler([&] { ++closed_first; });
+    connects::DeviceChannel moved(std::move(*first));
+    EXPECT_TRUE(moved.is_open());
+    *first = std::move(moved);  // self-assignment through a moved-from slot
+    *first = std::move(*second);  // closes the old link before taking ownership
+    EXPECT_EQ(closed_first, 1);
+    EXPECT_TRUE(first->is_open());
+    EXPECT_FALSE(second->is_open());
+    EXPECT_EQ(first->config().session_key, alice_config.session_key);
+
+    connects::DeviceChannelConfig zero = alice_config;
+    zero.session_key.fill(0);
+    auto [bad_a, bad_b] = connects::make_loopback_channel_pair(zero, zero);
+    EXPECT_EQ(bad_a, nullptr);
+    EXPECT_EQ(bad_b, nullptr);
+}

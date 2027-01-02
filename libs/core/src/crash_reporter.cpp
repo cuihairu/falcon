@@ -170,11 +170,9 @@ const char* signal_name(int signal) {
     }
 }
 
-void posix_signal_handler(int signal) {
-    if (!g_posix_installed || g_reporting.test_and_set()) {
-        _exit(128 + signal);
-    }
-
+// Build the report file without terminating the caller so the serialization
+// path can be exercised directly by unit tests on POSIX platforms.
+void write_posix_crash_report(int signal) {
     char path[kMaxPath] = {};
     char* cursor = path;
     char* end = path + sizeof(path) - 1;
@@ -248,7 +246,13 @@ void posix_signal_handler(int signal) {
         write_text(fd, "]\n}\n");
         ::close(fd);
     }
+}
 
+void posix_signal_handler(int signal) {
+    if (!g_posix_installed || g_reporting.test_and_set()) {
+        _exit(128 + signal);
+    }
+    write_posix_crash_report(signal);
     _exit(128 + signal);
 }
 
@@ -431,8 +435,15 @@ bool cleanup_crash_reports(const fs::path& directory,
     return true;
 }
 
-#if defined(_WIN32) && FALCON_FAILURE_INJECTION
+#if FALCON_FAILURE_INJECTION
 namespace detail {
+#if !defined(_WIN32)
+void write_posix_crash_report_for_test(int signal) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    write_posix_crash_report(signal);
+}
+#endif
+#if defined(_WIN32)
 void request_minidump_for_test(bool use_missing_handler) {
     const auto saved = g_config.handler_path;
     if (use_missing_handler) {
@@ -450,6 +461,7 @@ void crash_exception_filter_for_test() {
     (void)exception_filter(nullptr);
     g_previous_filter = previous;
 }
+#endif
 }  // namespace detail
 #endif
 

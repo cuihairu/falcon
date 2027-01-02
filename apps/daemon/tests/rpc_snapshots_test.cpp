@@ -566,3 +566,43 @@ TEST(RpcSnapshotsTest, EngineStatusJsonOmitsVerificationWhenUnpublished) {
     EXPECT_FALSE(out.contains("verificationCalculated"));
     EXPECT_FALSE(out.contains("verificationStatus"));
 }
+
+// Cover remaining defensive branches: failed verification mapping, non-numeric
+// global counters, invalid optional peer counts, and invalid task-state counters.
+TEST(RpcSnapshotsTest, MapsFailedVerificationAndRejectsNonNumericDefensiveFields) {
+    falcon::DownloadOptions options;
+    const auto task = std::make_shared<falcon::DownloadTask>(
+        0x31, "http://example.com/verify.bin", options);
+    falcon::VerificationInfo verification;
+    verification.status = falcon::VerificationStatus::Failed;
+    verification.algorithm = "sha256";
+    verification.expected_hash = "expected";
+    verification.calculated_hash = "actual";
+    task->update_verification(verification);
+    const auto snap = falcon::daemon::rpc::snapshot_from_core_task(
+        task->snapshot(falcon::NodeId{}));
+    ASSERT_TRUE(snap.verification.has_value());
+    EXPECT_EQ(snap.verification->status, TaskSnapshot::VerificationSnapshot::Status::Failed);
+    EXPECT_EQ(snap.verification->algorithm, "sha256");
+    EXPECT_EQ(snap.verification->expected, "expected");
+    EXPECT_EQ(snap.verification->calculated, "actual");
+
+    const auto stats = stats_from_global_stat_json(
+        json{{"downloadSpeed", "not-a-number"}, {"numActive", "12"}});
+    ASSERT_TRUE(stats.has_value());
+    EXPECT_EQ(stats->download_speed, std::uint64_t{0});
+    EXPECT_EQ(stats->active_tasks, std::size_t{12});
+
+    const auto status = snapshot_from_status_json(
+        json{{"gid", "0000000000000031"}, {"status", "active"},
+             {"numSeeders", true}, {"connections", -1}});
+    ASSERT_TRUE(status.has_value());
+    EXPECT_FALSE(status->num_seeders.has_value());
+    EXPECT_FALSE(status->num_connections.has_value());
+
+    const auto invalid_counter = task_state_from_rpc_json(
+        json{{"gid", "0000000000000031"}, {"status", "active"},
+             {"totalLength", true}, {"completedLength", "0"},
+             {"downloadSpeed", "0"}});
+    EXPECT_FALSE(invalid_counter.has_value());
+}
