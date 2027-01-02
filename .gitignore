@@ -77,3 +77,6 @@ test_data_pull_shard_*/
 
 # Python bytecode
 __pycache__/
+
+# 本地会话证据目录（不入库）
+.fleet-evidence/
