@@ -331,6 +331,15 @@ TEST(SdkAppRegistryTest, UppercaseHexAndMalformedDecodedFieldsAreHandled) {
     SdkAppRegistry bad_checksum_registry(bad_checksum.path);
     EXPECT_EQ(bad_checksum_registry.audit_events().size(), 0u);
     EXPECT_GT(bad_checksum_registry.torn_tail_bytes(), 0u);
+
+    TempJournal separatorless("separatorless");
+    {
+        std::ofstream out(separatorless.path, std::ios::binary | std::ios::trunc);
+        out << checksummed("V1");
+    }
+    SdkAppRegistry separatorless_registry(separatorless.path);
+    EXPECT_EQ(separatorless_registry.audit_events().size(), 0u);
+    EXPECT_GT(separatorless_registry.torn_tail_bytes(), 0u);
 }
 
 #if defined(__linux__)

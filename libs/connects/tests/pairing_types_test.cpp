@@ -33,6 +33,7 @@ TEST(PairingTypesTest, ErrorMessagesCoverEveryCode) {
     EXPECT_EQ(pairing_error_message(PairingError::kConfirmationFailed), "key confirmation failed (wrong code?)");
     EXPECT_EQ(pairing_error_message(PairingError::kIdentityRejected), "peer identity signature rejected");
     EXPECT_EQ(pairing_error_message(PairingError::kCrypto), "cryptographic operation failed");
+    EXPECT_EQ(pairing_error_message(static_cast<PairingError>(999)), "unknown pairing error");
 }
 
 TEST(PairingTypesTest, CodeBoardNormalizationExpiryAndAttempts) {
