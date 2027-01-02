@@ -108,6 +108,8 @@ def check(codecov: str, workflow: str, claude_md: str) -> list[str]:
         errors.append(f"CI other gcovr must fail under {OTHER_FLOOR}%")
     if "--filter '../apps/daemon/'" not in other_cmd:
         errors.append("CI other gcovr must cover apps/daemon")
+    if "-DFALCON_ENABLE_MEDIA=ON" not in workflow:
+        errors.append("CI coverage configure must enable FALCON_ENABLE_MEDIA=ON for libs/media")
     for flag in ("core-sdk", "other"):
         upload = workflow_step(workflow, f"Upload {flag} coverage to Codecov")
         if f"flags: {flag}" not in upload:
@@ -173,6 +175,8 @@ def self_test() -> None:
         "          threshold: 0%\n"
     )
     wf = (
+        "      - name: Configure CMake\n"
+        "        run: cmake -DFALCON_ENABLE_MEDIA=ON -S .\n"
         "      - name: Generate coverage (gcovr)\n"
         "        run: |\n"
         "          gcovr --filter '../libs/' --fail-under-line 98 -o core.xml\n"

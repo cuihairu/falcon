@@ -533,6 +533,7 @@ jobs:
           -DFALCON_BUILD_DAEMON=ON
           -DFALCON_BUILD_EXAMPLES=OFF
           -DFALCON_ENABLE_COVERAGE=ON
+          -DFALCON_ENABLE_MEDIA=ON
           -S ${{ github.workspace }}
 
       - name: Build
