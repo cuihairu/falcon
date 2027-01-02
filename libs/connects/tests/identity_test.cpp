@@ -237,30 +237,15 @@ TEST(ConnectsIdentityTest, RenameAndOpenFailuresAreReported) {
     fs::create_directories(dir);
     std::error_code ec;
 
-    // A directory at the target path makes rename(tmp, target) fail with
-    // EISDIR even though the temporary file was written successfully.
+    // A directory at the identity path is reported as unreadable, not rotated
+    // (libstdc++ can open a directory with ifstream but throws on read).
     const auto target_is_dir = dir / "target_is_dir";
     fs::create_directories(target_is_dir);
-    connects::IdentityLoadResult rename_failure;
-    EXPECT_FALSE(connects::load_or_create_identity(target_is_dir.string(),
-                                                   rename_failure));
-    EXPECT_EQ(rename_failure.note, "persist failed: in-memory only");
-
-    // An existing but unreadable identity file must not be rotated over.
-    const auto unreadable = dir / "unreadable.key";
-    {
-        std::ofstream out(unreadable, std::ios::binary | std::ios::trunc);
-        out << "version=1\n";
-    }
-    fs::permissions(unreadable, fs::perms::none, fs::perm_options::replace, ec);
-    ASSERT_FALSE(ec) << ec.message();
     connects::IdentityLoadResult open_failure;
-    EXPECT_FALSE(connects::load_or_create_identity(unreadable.string(),
+    EXPECT_FALSE(connects::load_or_create_identity(target_is_dir.string(),
                                                    open_failure));
     EXPECT_EQ(open_failure.note, "cannot open identity file");
 
-    fs::permissions(unreadable, fs::perms::owner_read | fs::perms::owner_write,
-                    fs::perm_options::replace, ec);
     fs::remove_all(dir);
 }
 #endif

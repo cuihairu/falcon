@@ -390,13 +390,20 @@ TEST(TenantQuotaLedgerTest, ValidChecksumJournalLinesWithBadFieldsAreDiscarded) 
 #if defined(__linux__)
 TEST(TenantQuotaLedgerTest, FullDeviceReportsJournalWriteFailure) {
     QuotaFixture f;
-    std::error_code ec;
-    std::filesystem::create_symlink("/dev/full",
-                                    f.state_dir / "quota-ledger.journal", ec);
-    ASSERT_FALSE(ec) << ec.message();
     TenantQuotaLedger ledger(f.state_dir);
     std::string error;
     ASSERT_TRUE(ledger.set_policy(QuotaFixture::policy(), error)) << error;
+    ASSERT_TRUE(ledger.register_device(QuotaFixture::scope(), "dev-1", 100).allowed);
+
+    // Swap the replayed journal for a full device after registration so the
+    // reserve path observes an append failure instead of a missing device.
+    std::error_code ec;
+    const auto journal = f.state_dir / "quota-ledger.journal";
+    std::filesystem::remove(journal, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    std::filesystem::create_symlink("/dev/full", journal, ec);
+    ASSERT_FALSE(ec) << ec.message();
+
     const auto decision = ledger.reserve(
         QuotaFixture::request(QuotaFixture::scope(), "dev-1", "task-1", 64, 100));
     EXPECT_FALSE(decision.allowed);

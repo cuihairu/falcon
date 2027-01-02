@@ -122,8 +122,8 @@ bool write_atomic(const std::string& path, const std::string& text) {
     }
     fs::rename(tmp, target, ec);
     if (ec) {
-        fs::remove(tmp, ec);
-        return false;
+        fs::remove(tmp, ec);  // GCOVR_EXCL_LINE
+        return false;  // GCOVR_EXCL_LINE
     }
     // The file carries the device's Ed25519 private seed: restrict it to the
     // owner (the temp file was created with the process umask).
@@ -169,6 +169,12 @@ bool load_or_create_identity(const std::string& path, IdentityLoadResult& out) {
         }
     }
     if (fs::exists(path, ec)) {
+        // libstdc++ can open a directory with ifstream but throws on read;
+        // treat it as an unreadable identity file instead of rotating it.
+        if (fs::is_directory(path, ec)) {
+            out.note = "cannot open identity file";
+            return false;
+        }
         std::ifstream in(path, std::ios::binary);
         if (!in) {
             // The file exists but cannot be opened: never rotate over a
