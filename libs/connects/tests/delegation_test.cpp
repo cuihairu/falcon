@@ -122,6 +122,10 @@ TEST(ConnectsDelegationTest, RevocationAndExpiryDenyUse) {
                               lease),
               connects::ClaimStatus::kOk);
     ASSERT_TRUE(authority.is_authorized(assistant, lease.lease_id));
+    connects::FetchLease wrong_assistant_out;
+    EXPECT_EQ(authority.renew(ids[2].public_key, lease.lease_id, 0,
+                              wrong_assistant_out),
+              connects::RenewStatus::kNotAuthorized);
 
     connects::PermissionRecord revoke;
     ASSERT_TRUE(permissions.revoke(requester, assistant, revoke));
