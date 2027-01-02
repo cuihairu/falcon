@@ -26,7 +26,7 @@ public:
         fs::create_directories(path_);
     }
     ~TempCacheDir() { std::error_code ec; fs::remove_all(path_, ec); }
-    const std::string& str() const { return path_.string(); }
+    std::string str() const { return path_.string(); }
     fs::path path() const { return path_; }
 
 private:

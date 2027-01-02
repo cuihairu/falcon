@@ -144,6 +144,9 @@ TEST(MediaSeekPrefetchTest, ConcurrentLateCallbacksNeverMisdeliver) {
         ASSERT_TRUE(t.valid);
         tickets.push_back(t);
     }
+    // Advance the generation before launching the workers so every callback
+    // is guaranteed to be a late callback from the stale generation.
+    const auto second = coordinator.seek(4096);
     std::vector<std::thread> workers;
     for (const auto& ticket : tickets) {
         workers.emplace_back([&coordinator, ticket]() {
@@ -152,7 +155,6 @@ TEST(MediaSeekPrefetchTest, ConcurrentLateCallbacksNeverMisdeliver) {
             }
         });
     }
-    const auto second = coordinator.seek(4096);
     for (auto& w : workers) {
         w.join();
     }

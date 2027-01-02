@@ -100,6 +100,8 @@ def check(codecov: str, workflow: str, claude_md: str) -> list[str]:
         errors.append(f"codecov.yml must list all libs components (found {found_libs})")
 
     gen = workflow_step(workflow, "Generate coverage (gcovr)")
+    if "if: always()" not in gen:
+        errors.append("CI coverage generation must run with if: always() so XML reports are emitted for gap analysis")
     core_cmd = gen.split("gcovr ")[1].split("gcovr ")[0] if gen.count("gcovr ") >= 2 else ""
     other_cmd = gen.split("gcovr ")[-1] if gen.count("gcovr ") >= 2 else ""
     if "--filter '../libs/'" not in core_cmd or f"--fail-under-line {CORE_FLOOR}" not in core_cmd:
@@ -178,6 +180,7 @@ def self_test() -> None:
         "      - name: Configure CMake\n"
         "        run: cmake -DFALCON_ENABLE_MEDIA=ON -S .\n"
         "      - name: Generate coverage (gcovr)\n"
+        "        if: always()\n"
         "        run: |\n"
         "          gcovr --filter '../libs/' --fail-under-line 98 -o core.xml\n"
         "          gcovr --filter '../apps/daemon/' --fail-under-line 80 -o other.xml\n"

@@ -55,8 +55,11 @@ TEST(ChunkRequestCoalescerTest, ConcurrentPlaybackAndDownloadRequestUpstreamOnce
     ChunkRequestCoalescer coalescer([&](const ChunkKey&) {
         ++calls;
         const auto deadline = std::chrono::steady_clock::now() +
-                              std::chrono::milliseconds(500);
-        while (started.load() < 8 && std::chrono::steady_clock::now() < deadline) {
+                              std::chrono::milliseconds(3000);
+        // Wait for every waiter to join the in-flight entry so the coalesced
+        // waiter count is deterministic even under coverage instrumentation.
+        while ((started.load() < 8 || coalescer.coalesced_waiter_count() < 7) &&
+               std::chrono::steady_clock::now() < deadline) {
             std::this_thread::yield();
         }
         return ChunkFetchOutcome{true, payload(11), ""};
@@ -114,16 +117,21 @@ TEST(ChunkRequestCoalescerTest, CancelAbortsSharedRequestAndAllowsRetry) {
     });
     const auto k = key("cancel", 1, 0);
     std::atomic<int> cancelled{0};
-    std::atomic<int> in_call{0};
     std::vector<std::thread> threads;
     for (int i = 0; i < 4; ++i) {
         threads.emplace_back([&] {
-            in_call.fetch_add(1);
             auto out = coalescer.fetch(k, ChunkRequestor::Playback);
             if (!out.success && out.error == "cancelled") cancelled.fetch_add(1);
         });
     }
-    while (!entered.load() || in_call.load() < 4) std::this_thread::yield();
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(3000);
+    // Wait for the leader and all three waiters to be inside fetch() before
+    // cancelling; otherwise a late thread can observe the cached result.
+    while ((!entered.load() || coalescer.coalesced_waiter_count() < 3) &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+    }
     coalescer.cancel(k);
     release.store(true);
     for (auto& t : threads) t.join();
