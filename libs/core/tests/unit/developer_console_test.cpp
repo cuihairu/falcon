@@ -564,3 +564,15 @@ TEST(DeveloperConsoleTest, RoleChangeAndScopeNotAllowedForApp) {
                                           "owner-2", "org-a", 140u, spec, error));
     EXPECT_EQ(error, "scope_not_allowed_for_app");
 }
+
+#if defined(__linux__)
+TEST(DeveloperConsoleTest, JournalWriteFailureIsReported) {
+    ConsoleFixture f("journal-write-failure");
+    std::filesystem::create_symlink("/dev/full",
+                                    f.dir / "developer-console.journal");
+    falcon::DeveloperConsole console(f.path());
+    std::string error;
+    EXPECT_FALSE(bootstrap(console, "org-a", error));
+    EXPECT_EQ(error, "journal_write_failed");
+}
+#endif

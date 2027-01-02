@@ -489,5 +489,16 @@ TEST(ExternalTaskLinkTest, ReconcileBoundLinkWithCancelledIntentIgnoresCompletio
     EXPECT_EQ(decisions[0].reason_code, "cancelled_ignores_completion");
 }
 
+#if defined(__linux__)
+TEST(ExternalTaskLinkTest, JournalWriteFailureIsReported) {
+    ExternalTaskLinkStore store(std::filesystem::path("/dev/full"));
+    EXPECT_FALSE(store.record_pending_bind(
+        306, ExecutionBackendKind::SystemTransferAgent,
+        SystemAgentMode::SystemOwned, "full-session", 3,
+        ExternalLinkUserIntent::Run));
+    EXPECT_EQ(store.last_error(), "journal_write_failed");
+}
+#endif
+
 } // namespace
 } // namespace falcon

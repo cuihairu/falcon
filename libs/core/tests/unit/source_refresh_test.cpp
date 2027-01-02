@@ -16,6 +16,7 @@
 #include <memory>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -312,6 +313,20 @@ TEST_F(SourceRefreshTest, ProviderStatusIsPropagatedWithoutPublishingReplacement
         EXPECT_EQ(current->url(), "refresh://host.invalid/old?sig=1");
         EXPECT_EQ(current->status(), falcon::TaskStatus::Paused);
     }
+}
+
+TEST_F(SourceRefreshTest, ThrowingValidationProbeMapsToProbeFailed) {
+    const auto id = add_paused_task(sensitive_options(dir_.path()));
+    handler_->on_validate = [](const auto&, const auto&, const auto&,
+                               const auto&, const auto&,
+                               const auto&) -> falcon::RefreshPlan {
+        throw std::runtime_error("probe unavailable");
+    };
+    EXPECT_EQ(engine_.refresh_task_url(id, replacement_),
+              falcon::RefreshStatus::ProbeFailed);
+    const auto current = engine_.get_task(id);
+    ASSERT_NE(current, nullptr);
+    EXPECT_EQ(current->url(), "refresh://host.invalid/old?sig=1");
 }
 
 TEST_F(SourceRefreshTest, MissingSizeOrScopeIsIdentityUnknown) {

@@ -303,6 +303,25 @@ TEST(ProviderIsolationTest, PipeCreationFailuresAreReported) {
         EXPECT_EQ(WEXITSTATUS(status), 42) << "free_fds=" << free_fds;
     }
 }
+
+TEST(ProviderIsolationTest, ForkFailureIsReported) {
+    const pid_t pid = ::fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        struct rlimit limit {};
+        limit.rlim_cur = 1;
+        limit.rlim_max = 1;
+        if (::setrlimit(RLIMIT_NPROC, &limit) != 0) ::_exit(44);
+        falcon::ProviderIpcHost host(test_policy(""));
+        std::string error;
+        const bool started = host.start("/bin/true", {}, error);
+        ::_exit(started ? 0 : (error == "fork_failed" ? 42 : 43));
+    }
+    int status = 0;
+    ASSERT_EQ(::waitpid(pid, &status, 0), pid);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 42);
+}
 #endif
 
 TEST(ProviderIsolationTest, ProtocolVersionAndInFlightLimitsAreEnforced) {
