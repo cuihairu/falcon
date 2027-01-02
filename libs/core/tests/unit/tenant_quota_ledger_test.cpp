@@ -387,5 +387,22 @@ TEST(TenantQuotaLedgerTest, ValidChecksumJournalLinesWithBadFieldsAreDiscarded) 
     }
 }
 
+#if defined(__linux__)
+TEST(TenantQuotaLedgerTest, FullDeviceReportsJournalWriteFailure) {
+    QuotaFixture f;
+    std::error_code ec;
+    std::filesystem::create_symlink("/dev/full",
+                                    f.state_dir / "quota-ledger.journal", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    TenantQuotaLedger ledger(f.state_dir);
+    std::string error;
+    ASSERT_TRUE(ledger.set_policy(QuotaFixture::policy(), error)) << error;
+    const auto decision = ledger.reserve(
+        QuotaFixture::request(QuotaFixture::scope(), "dev-1", "task-1", 64, 100));
+    EXPECT_FALSE(decision.allowed);
+    EXPECT_EQ(decision.reason_code, "quota_journal_write_failed");
+}
+#endif
+
 } // namespace
 } // namespace falcon

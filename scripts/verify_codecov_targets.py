@@ -115,6 +115,11 @@ def check(codecov: str, workflow: str, claude_md: str) -> list[str]:
             errors.append(f"CI core/SDK gcovr must filter {path}")
     if f"--fail-under-line {CORE_FLOOR}" not in core_cmd:
         errors.append(f"CI core/SDK gcovr must fail under {CORE_FLOOR}%")
+    if "--merge-lines" not in core_cmd:
+        errors.append(
+            "CI core/SDK gcovr must pass --merge-lines so template/inline "
+            "function instances share one line entry per source line"
+        )
     if "--filter '../libs/'" in core_cmd:
         errors.append("CI core/SDK gcovr must not include optional plugins via ../libs/")
     other_filters = ("../libs/drives/", "../libs/media/", "../libs/protocols/",
@@ -124,6 +129,8 @@ def check(codecov: str, workflow: str, claude_md: str) -> list[str]:
             errors.append(f"CI other gcovr must cover {path}")
     if f"--fail-under-line {OTHER_FLOOR}" not in other_cmd:
         errors.append(f"CI other gcovr must fail under {OTHER_FLOOR}%")
+    if "--merge-lines" not in other_cmd:
+        errors.append("CI other gcovr must pass --merge-lines")
     if "-DFALCON_ENABLE_MEDIA=ON" not in workflow:
         errors.append("CI coverage configure must enable FALCON_ENABLE_MEDIA=ON for libs/media")
     normalize = workflow_step(workflow, "Normalize Cobertura reports for Codecov")
@@ -198,11 +205,11 @@ def self_test() -> None:
         "          set +e\n"
         "          gcovr --filter '../libs/common/' --filter '../libs/connects/'"
         " --filter '../libs/core/' --filter '../libs/download/'"
-        " --filter '../libs/scheduler/' --fail-under-line 98 -o core.xml\n"
+        " --filter '../libs/scheduler/' --merge-lines --fail-under-line 98 -o core.xml\n"
         "          gcovr --filter '../libs/drives/' --filter '../libs/media/'"
         " --filter '../libs/protocols/' --filter '../libs/storage/'"
         " --filter '../libs/task_files/' --filter '../apps/daemon/'"
-        " --fail-under-line 80 -o other.xml\n"
+        " --merge-lines --fail-under-line 80 -o other.xml\n"
         "      - name: Normalize Cobertura reports for Codecov\n"
         "        run: python3 scripts/strip_cobertura_branches.py core.xml core-codecov.xml\n"
         "      - name: Upload core-sdk coverage to Codecov\n"

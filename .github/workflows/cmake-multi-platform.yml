@@ -583,7 +583,8 @@ jobs:
             --exclude '.*/third_party/.*' \
             --exclude '.*/examples/.*' \
             --merge-mode-functions=merge-use-line-min \
-            --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
+            --merge-lines \
+          --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
             --fail-under-line 98 \
             --xml-pretty -o coverage-core-sdk.xml
           core_status=$?
@@ -602,7 +603,8 @@ jobs:
             --exclude '.*/third_party/.*' \
             --exclude '.*/examples/.*' \
             --merge-mode-functions=merge-use-line-min \
-            --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
+            --merge-lines \
+          --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
             --fail-under-line 80 \
             --xml-pretty -o coverage-other.xml
           other_status=$?

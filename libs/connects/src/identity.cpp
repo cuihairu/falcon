@@ -153,6 +153,21 @@ bool load_or_create_identity(const std::string& path, IdentityLoadResult& out) {
 
     namespace fs = std::filesystem;
     std::error_code ec;
+    // libstdc++ clears ec on ENOTDIR, so inspect the parent explicitly before
+    // treating a path like "<regular-file>/identity.key" as nonexistent.
+    const fs::path target(path);
+    if (target.has_parent_path()) {
+        std::error_code parent_ec;
+        const bool parent_exists = fs::exists(target.parent_path(), parent_ec);
+        if (parent_ec) {
+            out.note = "cannot inspect identity file: " + parent_ec.message();
+            return false;
+        }
+        if (parent_exists && !fs::is_directory(target.parent_path(), parent_ec)) {
+            out.note = "cannot inspect identity file: parent is not a directory";
+            return false;
+        }
+    }
     if (fs::exists(path, ec)) {
         std::ifstream in(path, std::ios::binary);
         if (!in) {

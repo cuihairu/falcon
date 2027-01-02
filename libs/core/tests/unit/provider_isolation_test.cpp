@@ -277,6 +277,18 @@ TEST(ProviderIsolationTest, StartValidatesExecutableAndProcessCreation) {
 }
 
 #if !defined(_WIN32)
+#if defined(__GNUC__) && !defined(__clang__)
+// Flush gcov counters from forked children before _exit so failure branches
+// executed only in the child are included in the Linux coverage report.
+extern "C" void __gcov_dump() __attribute__((weak));
+void exit_with_coverage_flush(int code) {
+    if (__gcov_dump) __gcov_dump();
+    ::_exit(code);
+}
+#else
+void exit_with_coverage_flush(int code) { ::_exit(code); }
+#endif
+
 TEST(ProviderIsolationTest, PipeCreationFailuresAreReported) {
     // Leave a controlled number of free descriptors so the first, second, or
     // third pipe() call in spawn() fails with EMFILE.
@@ -287,15 +299,18 @@ TEST(ProviderIsolationTest, PipeCreationFailuresAreReported) {
             struct rlimit limit {};
             limit.rlim_cur = 32;
             limit.rlim_max = 32;
-            if (::setrlimit(RLIMIT_NOFILE, &limit) != 0) ::_exit(44);
+            if (::setrlimit(RLIMIT_NOFILE, &limit) != 0)
+                exit_with_coverage_flush(44);
             for (int fd = 3; fd < 32; ++fd) ::close(fd);
             for (int fd = 3; fd < 32 - free_fds; ++fd) {
-                if (::open("/dev/null", O_RDONLY) < 0) ::_exit(45);
+                if (::open("/dev/null", O_RDONLY) < 0)
+                    exit_with_coverage_flush(45);
             }
             falcon::ProviderIpcHost host(test_policy(""));
             std::string error;
             const bool started = host.start("/bin/true", {}, error);
-            ::_exit(started ? 0 : (error == "pipe_creation_failed" ? 42 : 43));
+            exit_with_coverage_flush(
+                started ? 0 : (error == "pipe_creation_failed" ? 42 : 43));
         }
         int status = 0;
         ASSERT_EQ(::waitpid(pid, &status, 0), pid);
@@ -311,11 +326,13 @@ TEST(ProviderIsolationTest, ForkFailureIsReported) {
         struct rlimit limit {};
         limit.rlim_cur = 1;
         limit.rlim_max = 1;
-        if (::setrlimit(RLIMIT_NPROC, &limit) != 0) ::_exit(44);
+        if (::setrlimit(RLIMIT_NPROC, &limit) != 0)
+            exit_with_coverage_flush(44);
         falcon::ProviderIpcHost host(test_policy(""));
         std::string error;
         const bool started = host.start("/bin/true", {}, error);
-        ::_exit(started ? 0 : (error == "fork_failed" ? 42 : 43));
+        exit_with_coverage_flush(
+            started ? 0 : (error == "fork_failed" ? 42 : 43));
     }
     int status = 0;
     ASSERT_EQ(::waitpid(pid, &status, 0), pid);

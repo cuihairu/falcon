@@ -267,6 +267,10 @@ void TenantQuotaLedger::apply_entry(const std::string& kind,
 
 void TenantQuotaLedger::load() {
     if (journal_path_.empty()) return;
+    // Only regular files are replayable journals; character devices and FIFOs
+    // can yield endless bytes and block replay (for example /dev/full).
+    std::error_code type_ec;
+    if (!std::filesystem::is_regular_file(journal_path_, type_ec) || type_ec) return;
     std::ifstream input(journal_path_, std::ios::binary);
     if (!input) return;
     const std::string content((std::istreambuf_iterator<char>(input)),
