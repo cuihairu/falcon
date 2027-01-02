@@ -333,5 +333,15 @@ TEST(SdkAppRegistryTest, UppercaseHexAndMalformedDecodedFieldsAreHandled) {
     EXPECT_GT(bad_checksum_registry.torn_tail_bytes(), 0u);
 }
 
+#if defined(__linux__)
+TEST(SdkAppRegistryTest, FullJournalDeviceReportsWriteFailure) {
+    SdkAppRegistry registry(std::filesystem::path("/dev/full"));
+    std::string error;
+    EXPECT_FALSE(registry.register_app(make_app("app-full", "org-a"), "admin", 1, error));
+    EXPECT_EQ(error, "audit_journal_write_failed");
+    EXPECT_EQ(registry.audit_events().size(), 0u);
+}
+#endif
+
 } // namespace
 } // namespace falcon
