@@ -230,3 +230,90 @@ TEST(ConnectsFetchResultTest, WriteFailureDoesNotCountAsCommit) {
               connects::SubmitStatus::kWriteFailed);
     EXPECT_EQ(committer.commit_count(), 0u);
 }
+
+TEST(ConnectsFetchResultTest, ForgedLeaseScopeIsRejected) {
+    const std::vector<connects::DeviceIdentity> ids = {
+        make_identity(), make_identity(), make_identity()};
+    connects::PermissionHub permissions(ids);
+    connects::PermissionRecord grant;
+    ASSERT_TRUE(permissions.grant(ids[0].public_key, ids[1].public_key,
+                                  connects::Capability::kFileTransfer, grant));
+    connects::DelegatedFetchAuthority authority(permissions);
+    connects::FetchLease lease;
+    ASSERT_EQ(authority.claim(ids[0].public_key, ids[1].public_key,
+                              {"forged-scope", 10, 4}, lease),
+              connects::ClaimStatus::kOk);
+
+    int writes = 0;
+    connects::DelegatedFetchResultCommitter committer(
+        authority, [&](std::uint64_t, const std::vector<std::uint8_t>&) {
+            ++writes;
+            return true;
+        });
+
+    auto shifted = lease;
+    shifted.scope.offset += 1;
+    EXPECT_EQ(committer.submit_lease(shifted, ids[1].public_key, 10,
+                                     chunk(0x01, 4)),
+              connects::SubmitStatus::kInvalidLease);
+    auto resized = lease;
+    resized.scope.length += 1;
+    EXPECT_EQ(committer.submit_lease(resized, ids[1].public_key, 10,
+                                     chunk(0x01, 4)),
+              connects::SubmitStatus::kInvalidLease);
+    EXPECT_EQ(writes, 0);
+}
+
+TEST(ConnectsFetchResultTest, DuplicateRetryAfterFailedCommitRetriesSink) {
+    const std::vector<connects::DeviceIdentity> ids = {
+        make_identity(), make_identity(), make_identity()};
+    connects::PermissionHub permissions(ids);
+    connects::PermissionRecord grant;
+    ASSERT_TRUE(permissions.grant(ids[0].public_key, ids[1].public_key,
+                                  connects::Capability::kFileTransfer, grant));
+    connects::DelegatedFetchAuthority authority(permissions);
+    connects::FetchLease lease;
+    ASSERT_EQ(authority.claim(ids[0].public_key, ids[1].public_key,
+                              {"retry-commit", 0, 4}, lease),
+              connects::ClaimStatus::kOk);
+
+    bool sink_ready = false;
+    connects::DelegatedFetchResultCommitter committer(
+        authority, [&](std::uint64_t, const std::vector<std::uint8_t>&) {
+            return sink_ready;
+        });
+    EXPECT_EQ(committer.submit(ids[1].public_key, lease.lease_id, 0,
+                               chunk(0x01, 4)),
+              connects::SubmitStatus::kWriteFailed);
+    EXPECT_EQ(committer.commit_count(), 0u);
+    sink_ready = true;
+    // Every byte is already buffered: retrying the duplicate chunk commits.
+    EXPECT_EQ(committer.submit(ids[1].public_key, lease.lease_id, 0,
+                               chunk(0x01, 4)),
+              connects::SubmitStatus::kOk);
+    EXPECT_EQ(committer.commit_count(), 1u);
+}
+
+TEST(ConnectsFetchResultTest, PersistFailureLeavesChunkUnreceived) {
+    const std::vector<connects::DeviceIdentity> ids = {
+        make_identity(), make_identity(), make_identity()};
+    connects::PermissionHub permissions(ids);
+    connects::PermissionRecord grant;
+    ASSERT_TRUE(permissions.grant(ids[0].public_key, ids[1].public_key,
+                                  connects::Capability::kFileTransfer, grant));
+    connects::DelegatedFetchAuthority authority(permissions);
+    connects::FetchLease lease;
+    ASSERT_EQ(authority.claim(ids[0].public_key, ids[1].public_key,
+                              {"persist-fail", 0, 4}, lease),
+              connects::ClaimStatus::kOk);
+
+    connects::DelegatedFetchResultCommitter committer(
+        authority,
+        [](std::uint64_t, const std::vector<std::uint8_t>&) { return true; },
+        [](std::uint64_t, const std::vector<std::uint8_t>&) { return false; });
+    EXPECT_EQ(committer.submit(ids[1].public_key, lease.lease_id, 0,
+                               chunk(0x01, 4)),
+              connects::SubmitStatus::kWriteFailed);
+    EXPECT_EQ(committer.received_bytes(lease.lease_id), 0u);
+    EXPECT_EQ(committer.commit_count(), 0u);
+}

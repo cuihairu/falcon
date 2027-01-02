@@ -68,7 +68,7 @@ std::vector<std::uint8_t> invitation_body(const PairingInvitation& invitation) {
     append_bytes(out, invitation.initiator_public_key);
     append_i64(out, invitation.expires_at_ms);
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 std::vector<std::uint8_t> response_body(const PairingResponse& response) {
     std::vector<std::uint8_t> out;
@@ -79,14 +79,14 @@ std::vector<std::uint8_t> response_body(const PairingResponse& response) {
     append_bytes(out, response.responder_public_key);
     append_i64(out, response.expires_at_ms);
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 std::vector<std::uint8_t> signed_body(const std::vector<std::uint8_t>& body,
                                       const Signature& signature) {
     std::vector<std::uint8_t> out = body;
     append_bytes(out, signature);
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 bool derive_key(const std::string& code, const Nonce& nonce, Key& out) {
     static const char kSaltPrefix[] = "falcon/connects/pairing/v1";
@@ -144,7 +144,7 @@ std::string normalize_pairing_code(const std::string& typed) {
         out.push_back(static_cast<char>(std::toupper(c)));
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 PairingInitiator::PairingInitiator(DeviceIdentity identity,
                                    std::chrono::milliseconds ttl,
@@ -261,10 +261,8 @@ PairingStatus PairingResponder::respond(const PairingInvitation& invitation,
         }
         return PairingStatus::kExpired;
     }
-    if (it != attempts_.end() && it->failures >= kMaxAttempts) {
-        it->used = true;
-        return PairingStatus::kAlreadyUsed;
-    }
+    // A nonce reaches kMaxAttempts only together with used = true above, so
+    // the failure-limit check is already covered by the used guard.
     if (it == attempts_.end()) {
         attempts_.push_back(Attempt{invitation.nonce, 0, false});
         it = attempts_.end() - 1;

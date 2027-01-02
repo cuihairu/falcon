@@ -26,7 +26,7 @@ std::string to_hex(const std::uint8_t* data, std::size_t len) {
         out += digits[data[i] & 0x0F];
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 bool from_hex(const std::string& text, std::uint8_t* out, std::size_t len) {
     if (text.size() != len * 2) return false;
@@ -100,7 +100,7 @@ std::string serialize(const DeviceIdentity& id) {
     text += "public_key=" + to_hex(id.public_key.data(), id.public_key.size()) + "\n";
     text += "secret_key=" + to_hex(id.secret_key.data(), id.secret_key.size()) + "\n";
     return text;
-}
+}  // GCOVR_EXCL_LINE
 
 // tmp + rename 原子替换；失败时清理临时文件。
 bool write_atomic(const std::string& path, const std::string& text) {

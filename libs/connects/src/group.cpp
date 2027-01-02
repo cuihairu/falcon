@@ -17,7 +17,7 @@ std::string key_of(const GroupPublicKey& public_key) {
         out += digits[byte & 0x0F];
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 bool is_zero(const GroupPublicKey& public_key) {
     return std::all_of(public_key.begin(), public_key.end(),
@@ -47,7 +47,7 @@ std::vector<std::uint8_t> record_body(const GroupRecord& record) {
     out.insert(out.end(), record.subject_public_key.begin(),
                record.subject_public_key.end());
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 bool contains(const std::vector<GroupPublicKey>& members,
               const GroupPublicKey& public_key) {

@@ -121,3 +121,27 @@ TEST(ConnectsGroupTest, ReplayedRemovalRecordIsRejected) {
     EXPECT_TRUE(verify_group_record(record));
     EXPECT_FALSE(hub.apply_record(carol, record));
 }
+
+TEST(ConnectsGroupTest, InvalidRecordFieldsAndRemovalSubjectAreRejected) {
+    const std::vector<connects::DeviceIdentity> ids = {
+        make_identity(), make_identity(), make_identity()};
+    const auto& alice = ids[0].public_key;
+    const auto& bob = ids[1].public_key;
+    connects::GroupRecord record;
+
+    EXPECT_FALSE(make_group_record(ids[0], connects::GroupRecordKind::kAdd,
+                                   bob, 0, record));
+    EXPECT_FALSE(make_group_record(ids[0],
+                                   static_cast<connects::GroupRecordKind>(99),
+                                   bob, 1, record));
+
+    ASSERT_TRUE(make_group_record(ids[0], connects::GroupRecordKind::kAdd,
+                                  bob, 1, record));
+    auto bad_version = record;
+    bad_version.version = 0;
+    EXPECT_FALSE(verify_group_record(bad_version));
+
+    connects::GroupMembershipHub hub(ids);
+    connects::GroupRecord removal;
+    EXPECT_FALSE(hub.issue_removal(alice, connects::GroupPublicKey{}, removal));
+}

@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 namespace connects = falcon::connects;
@@ -192,4 +193,42 @@ TEST(ConnectsChannelTest, MoveAssignmentClosesPreviousLinkAndZeroKeysCannotPair)
     auto [bad_a, bad_b] = connects::make_loopback_channel_pair(zero, zero);
     EXPECT_EQ(bad_a, nullptr);
     EXPECT_EQ(bad_b, nullptr);
+
+    // Matching bindings with a zero session key must also be rejected.
+    connects::DeviceChannelConfig zero_bob = bob_config;
+    zero_bob.session_key.fill(0);
+    auto [bad_local, bad_peer] =
+        connects::make_loopback_channel_pair(zero, zero_bob);
+    EXPECT_EQ(bad_local, nullptr);
+    EXPECT_EQ(bad_peer, nullptr);
+
+    // A moved-from channel has no callbacks; registering them is a safe no-op.
+    connects::DeviceChannel closed(std::move(*first));
+    EXPECT_FALSE(first->is_open());
+    first->set_close_handler([] {});
+    first->set_data_handler([](const std::vector<std::uint8_t>&) {});
+    first->send({0x01});
+    EXPECT_TRUE(closed.is_open());
+    closed.close();
+}
+
+TEST(ConnectsChannelTest, ThrowingCloseHandlerDoesNotEscapeMoveAssignment) {
+    const auto paired = pair_devices();
+    const auto alice_config =
+        connects::make_channel_config(paired.alice, paired.alice_result);
+    const auto bob_config =
+        connects::make_channel_config(paired.bob, paired.bob_result);
+
+    auto [first, first_peer] =
+        connects::make_loopback_channel_pair(alice_config, bob_config);
+    auto [second, second_peer] =
+        connects::make_loopback_channel_pair(alice_config, bob_config);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    first->set_close_handler([] { throw std::runtime_error("close failed"); });
+
+    // noexcept move-assignment must swallow the throw from close().
+    *first = std::move(*second);
+    EXPECT_TRUE(first->is_open());
+    EXPECT_FALSE(second->is_open());
 }

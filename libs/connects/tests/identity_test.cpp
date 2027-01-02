@@ -228,4 +228,39 @@ TEST(ConnectsIdentityTest, FullTempDeviceReportsPersistFailure) {
     EXPECT_EQ(result.note, "persist failed: in-memory only");
     fs::remove_all(dir);
 }
+
+TEST(ConnectsIdentityTest, RenameAndOpenFailuresAreReported) {
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() /
+        ("falcon_connects_identity_errors_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    std::error_code ec;
+
+    // A directory at the target path makes rename(tmp, target) fail with
+    // EISDIR even though the temporary file was written successfully.
+    const auto target_is_dir = dir / "target_is_dir";
+    fs::create_directories(target_is_dir);
+    connects::IdentityLoadResult rename_failure;
+    EXPECT_FALSE(connects::load_or_create_identity(target_is_dir.string(),
+                                                   rename_failure));
+    EXPECT_EQ(rename_failure.note, "persist failed: in-memory only");
+
+    // An existing but unreadable identity file must not be rotated over.
+    const auto unreadable = dir / "unreadable.key";
+    {
+        std::ofstream out(unreadable, std::ios::binary | std::ios::trunc);
+        out << "version=1\n";
+    }
+    fs::permissions(unreadable, fs::perms::none, fs::perm_options::replace, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    connects::IdentityLoadResult open_failure;
+    EXPECT_FALSE(connects::load_or_create_identity(unreadable.string(),
+                                                   open_failure));
+    EXPECT_EQ(open_failure.note, "cannot open identity file");
+
+    fs::permissions(unreadable, fs::perms::owner_read | fs::perms::owner_write,
+                    fs::perm_options::replace, ec);
+    fs::remove_all(dir);
+}
 #endif

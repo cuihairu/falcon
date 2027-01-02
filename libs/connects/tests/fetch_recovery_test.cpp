@@ -73,6 +73,15 @@ TEST(ConnectsFetchRecoveryTest, RestartChangesGenerationAndRejectsOldLease) {
     EXPECT_EQ(writes, 1);
 }
 
+TEST(ConnectsFetchRecoveryTest, LeadingGapBeforePersistedRangeIsRedispatched) {
+    connects::FetchProgressLedger ledger;
+    ASSERT_TRUE(ledger.mark_persisted("scope-gap", 4, 4));
+    const auto missing = ledger.missing_ranges("scope-gap", 0, 8);
+    ASSERT_EQ(missing.size(), 1u);
+    EXPECT_EQ(missing[0].offset, 0u);
+    EXPECT_EQ(missing[0].length, 4u);
+}
+
 TEST(ConnectsFetchRecoveryTest, OnlyUnpersistedRangesAreRedispatched) {
     connects::FetchProgressLedger ledger;
     ASSERT_TRUE(ledger.mark_persisted("scope-a", 0, 4));

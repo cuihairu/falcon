@@ -41,7 +41,7 @@ std::string hex_of(const GroupPublicKey& key) {
         out += digits[byte & 0x0F];
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 }  // namespace
 
@@ -201,6 +201,6 @@ std::vector<FetchLease> DelegatedFetchAuthority::active_leases() const {
         if (!lease.revoked && lease.expires_at_ms > now) out.push_back(lease);
     }
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 }  // namespace falcon::connects

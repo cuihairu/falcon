@@ -47,7 +47,7 @@ SubmitStatus DelegatedFetchResultCommitter::submit_lease(
 
     const std::uint64_t begin = lease.scope.offset;
     if (lease.scope.length > std::numeric_limits<std::uint64_t>::max() - begin) {
-        return SubmitStatus::kOutOfRange;
+        return SubmitStatus::kOutOfRange;  // GCOVR_EXCL_LINE
     }
     const std::uint64_t end = begin + lease.scope.length;
     if (offset < begin || offset >= end

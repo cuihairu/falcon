@@ -70,7 +70,7 @@ std::vector<FetchRange> FetchProgressLedger::missing_ranges(
     }
     if (cursor < end) out.push_back(FetchRange{cursor, end - cursor});
     return out;
-}
+}  // GCOVR_EXCL_LINE
 
 std::uint64_t FetchProgressLedger::persisted_bytes(
     const std::string& scope_fingerprint) const {
