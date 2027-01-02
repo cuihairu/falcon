@@ -3,10 +3,12 @@
 
 #include <falcon/download_task.hpp>
 #include <falcon/protocol_handler.hpp>
+#include <falcon/transfer_session.hpp>
 
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <memory>
 #include <thread>
 
 using namespace falcon;
@@ -673,4 +675,21 @@ TEST_F(DownloadTaskTest, CompletedAtNotStampedForOtherFinalStates) {
     EXPECT_TRUE(cancelled->cancel());
     EXPECT_EQ(cancelled->status(), TaskStatus::Cancelled);
     EXPECT_EQ(cancelled->completed_at_epoch(), 0);
+}
+
+TEST_F(DownloadTaskTest, WriteBarrierClosesOnPauseAndCancelRequests) {
+    auto task = std::make_shared<DownloadTask>(77, "https://example.com/file.zip",
+                                               options_);
+    const auto generation = task->begin_attempt();
+    task->request_pause();
+    auto paused = std::make_shared<TransferWriteBarrier>();
+    EXPECT_TRUE(task->set_write_barrier(generation, paused));
+    EXPECT_FALSE(paused->write([] {}));
+
+    const auto next = task->begin_attempt();
+    EXPECT_NE(next, generation);
+    task->request_cancel();
+    auto cancelled = std::make_shared<TransferWriteBarrier>();
+    EXPECT_TRUE(task->set_write_barrier(next, cancelled));
+    EXPECT_FALSE(cancelled->write([] {}));
 }
