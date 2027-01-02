@@ -307,6 +307,38 @@ TEST(CrashReporterTest, PosixInstallRejectsEmptyProcessName) {
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+TEST(CrashReporterTest, PosixSignalHandlerWritesReportAndExits) {
+    const auto dir = fs::temp_directory_path() /
+        ("falcon-posix-signal-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const pid_t pid = ::fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        falcon::CrashReporterConfig config;
+        config.report_directory = dir;
+        config.process_name = "falcon-signal";
+        std::string error;
+        if (!falcon::install_crash_reporter(config, &error)) ::_exit(90);
+        std::raise(SIGABRT);
+        ::_exit(91);
+    }
+    int status = 0;
+    ASSERT_EQ(::waitpid(pid, &status, 0), pid);
+    ASSERT_TRUE(WIFSIGNALED(status) || WIFEXITED(status));
+    if (WIFSIGNALED(status)) EXPECT_EQ(WTERMSIG(status), SIGABRT);
+    if (WIFEXITED(status)) EXPECT_EQ(WEXITSTATUS(status), 128 + SIGABRT);
+
+    const auto reports = dumps_in(dir);
+    ASSERT_EQ(reports.size(), 1u);
+    std::ifstream input(reports.front());
+    ASSERT_TRUE(input.good());
+    std::ostringstream body;
+    body << input.rdbuf();
+    EXPECT_NE(body.str().find("\"signal_name\": \"SIGABRT\""), std::string::npos);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
 #endif
 
 #if defined(_WIN32) && FALCON_FAILURE_INJECTION
