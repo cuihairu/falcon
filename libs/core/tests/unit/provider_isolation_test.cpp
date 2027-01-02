@@ -277,26 +277,31 @@ TEST(ProviderIsolationTest, StartValidatesExecutableAndProcessCreation) {
 }
 
 #if !defined(_WIN32)
-TEST(ProviderIsolationTest, PipeCreationFailureIsReported) {
-    const pid_t pid = ::fork();
-    ASSERT_GE(pid, 0);
-    if (pid == 0) {
-        struct rlimit limit {};
-        limit.rlim_cur = 32;
-        limit.rlim_max = 32;
-        if (::setrlimit(RLIMIT_NOFILE, &limit) != 0) ::_exit(44);
-        for (int fd = 3; fd < 32; ++fd) {
-            if (::open("/dev/null", O_RDONLY) < 0) break;
+TEST(ProviderIsolationTest, PipeCreationFailuresAreReported) {
+    // Leave a controlled number of free descriptors so the first, second, or
+    // third pipe() call in spawn() fails with EMFILE.
+    for (const int free_fds : {1, 3, 5}) {
+        const pid_t pid = ::fork();
+        ASSERT_GE(pid, 0);
+        if (pid == 0) {
+            struct rlimit limit {};
+            limit.rlim_cur = 32;
+            limit.rlim_max = 32;
+            if (::setrlimit(RLIMIT_NOFILE, &limit) != 0) ::_exit(44);
+            for (int fd = 3; fd < 32; ++fd) ::close(fd);
+            for (int fd = 3; fd < 32 - free_fds; ++fd) {
+                if (::open("/dev/null", O_RDONLY) < 0) ::_exit(45);
+            }
+            falcon::ProviderIpcHost host(test_policy(""));
+            std::string error;
+            const bool started = host.start("/bin/true", {}, error);
+            ::_exit(started ? 0 : (error == "pipe_creation_failed" ? 42 : 43));
         }
-        falcon::ProviderIpcHost host(test_policy(""));
-        std::string error;
-        const bool started = host.start("/bin/true", {}, error);
-        ::_exit(started ? 0 : (error == "pipe_creation_failed" ? 42 : 43));
+        int status = 0;
+        ASSERT_EQ(::waitpid(pid, &status, 0), pid);
+        ASSERT_TRUE(WIFEXITED(status));
+        EXPECT_EQ(WEXITSTATUS(status), 42) << "free_fds=" << free_fds;
     }
-    int status = 0;
-    ASSERT_EQ(::waitpid(pid, &status, 0), pid);
-    ASSERT_TRUE(WIFEXITED(status));
-    EXPECT_EQ(WEXITSTATUS(status), 42);
 }
 #endif
 
