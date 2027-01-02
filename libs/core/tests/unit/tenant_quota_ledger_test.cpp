@@ -368,6 +368,11 @@ TEST(TenantQuotaLedgerTest, ValidChecksumJournalLinesWithBadFieldsAreDiscarded) 
         // Short byte/epoch field fails inside the compound decode condition.
         "V1|0000000000000001|RESERVE|74656E616E742D61|"
         "6170702D31|737761726D2D31|6465762D31|7461|1|0000000000000064",
+        // Non-hex digits in sequence and in a hex-encoded field.
+        "V1|ZZZZZZZZZZZZZZZZ|RESERVE|74656E616E742D61|"
+        "6170702D31|737761726D2D31|6465762D31|7461|0000000000000001|0000000000000064",
+        "V1|0000000000000001|RESERVE|ZZ|6170702D31|"
+        "737761726D2D31|6465762D31|7461|0000000000000001|0000000000000064",
     };
     for (const auto& body : malformed) {
         QuotaFixture f;

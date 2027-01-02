@@ -266,6 +266,19 @@ TEST(SignedGrantTest, UppercaseHexPayloadAndInvalidIssuerAndExpiredKey) {
         missing_nonce));
 }
 
+TEST(SignedGrantTest, InvalidHexDigitsInPayloadFieldsAreRejected) {
+    const auto doc = sign_claim(make_claim());
+    SignedGrantClaim out;
+    auto bad_epoch = doc.payload;
+    const std::size_t bar = bad_epoch.rfind('|', bad_epoch.rfind('|') - 1);
+    bad_epoch.replace(bar + 1, 16, "ZZZZZZZZZZZZZZZZ");
+    EXPECT_FALSE(decode_signed_grant_payload(bad_epoch, out));
+
+    auto bad_hex_field = doc.payload;
+    bad_hex_field.replace(3, 2, "ZZ");
+    EXPECT_FALSE(decode_signed_grant_payload(bad_hex_field, out));
+}
+
 TEST(SignedGrantTest, ExpiredNonceIsReplacedByLaterClaimWithSameNonce) {
     std::string error;
     auto verifier = make_verifier(error);
