@@ -601,6 +601,7 @@ jobs:
       # the denominator with out-of-scope lines. Upload only the two gated
       # Cobertura XML reports.
       - name: Upload core-sdk coverage to Codecov
+        if: always()
         timeout-minutes: 3
         uses: codecov/codecov-action@v7.2.0
         with:
@@ -612,6 +613,7 @@ jobs:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Upload other coverage to Codecov
+        if: always()
         timeout-minutes: 3
         uses: codecov/codecov-action@v7.2.0
         with:
