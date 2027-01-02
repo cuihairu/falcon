@@ -590,16 +590,38 @@ public:
     bool can_handle(const std::string&) const override { return true; }
     FileInfo get_file_info(const std::string&, const DownloadOptions&) override { return {}; }
     void download(DownloadTask::Ptr, IEventListener*) override {}
-    void pause(DownloadTask::Ptr) override {}
+    void pause(DownloadTask::Ptr task) override {
+        paused_ids.push_back(task->id());
+    }
     void resume(DownloadTask::Ptr task, IEventListener*) override {
         resumed_ids.push_back(task->id());
     }
     void cancel(DownloadTask::Ptr) override {}
 
+    std::vector<TaskId> paused_ids;
     std::vector<TaskId> resumed_ids;
 };
 
 } // namespace
+
+// Legacy handlers still receive pause() calls, and start_time() exposes the
+// monotonic timestamp captured at construction.
+TEST_F(DownloadTaskTest, PauseWithLegacyHandlerForwardsAndExposesStartTime) {
+    using Clock = std::chrono::steady_clock;
+    auto task = std::make_shared<DownloadTask>(13, "https://example.com/p.bin", options_);
+    const auto before = Clock::now();
+    task->mark_started();
+    const auto after = Clock::now();
+    EXPECT_GE(task->start_time(), before);
+    EXPECT_LE(task->start_time(), after);
+
+    task->set_status(TaskStatus::Downloading);
+    auto handler = std::make_shared<ResumeRecordingHandler>();
+    task->set_handler(handler);
+    EXPECT_TRUE(task->pause());
+    ASSERT_EQ(handler->paused_ids.size(), size_t{1});
+    EXPECT_EQ(handler->paused_ids[0], TaskId{13});
+}
 
 // resume 的有 handler 分支：转发 handler_->resume（无 handler 分支已由
 // PauseResume 覆盖——那条路径直接置 Downloading，本用例不检查状态，

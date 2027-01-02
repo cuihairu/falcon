@@ -104,8 +104,6 @@ public:
 private:
     bool persist(const ExternalTaskLink& link);
     void load();
-    bool is_newer(TaskId task_id, TaskGeneration generation,
-                  std::uint64_t revision) const;
 
     std::filesystem::path journal_path_;
     std::map<TaskId, ExternalTaskLink> links_;

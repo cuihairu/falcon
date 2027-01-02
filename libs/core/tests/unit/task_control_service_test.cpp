@@ -45,6 +45,8 @@ TEST(TaskControlServiceTest, ProcessLocalCancelIsDispatchedExactlyOnce) {
     EXPECT_EQ(controls.execute(task->id(), falcon::TaskCommandKind::Cancel),
               falcon::TaskControlResult::Rejected);
     EXPECT_EQ(observed_handler->cancel_calls, 1);
+    EXPECT_EQ(controls.execute(task->id(), falcon::TaskCommandKind::Start),
+              falcon::TaskControlResult::Unsupported);
 }
 
 } // namespace

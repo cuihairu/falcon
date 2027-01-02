@@ -226,15 +226,6 @@ bool ExternalTaskLinkStore::persist(const ExternalTaskLink& link) {
     return true;
 }
 
-bool ExternalTaskLinkStore::is_newer(TaskId task_id, TaskGeneration generation,
-                                     std::uint64_t revision) const {
-    const auto it = links_.find(task_id);
-    if (it == links_.end()) return true;
-    const auto& existing = it->second;
-    return generation > existing.generation ||
-           (generation == existing.generation && revision > existing.revision);
-}
-
 bool ExternalTaskLinkStore::record_pending_bind(
     TaskId task_id, ExecutionBackendKind backend, SystemAgentMode agent_mode,
     const std::string& backend_session_id, TaskGeneration generation,
@@ -375,19 +366,17 @@ std::vector<ReconcileDecision> ExternalTaskLinkStore::reconcile(
         return decisions;
     }
     for (auto& [task_id, link] : links_) {
+        using Action = ReconcileDecision::Action;
         if (link.state == ExternalLinkState::Completed) {
-            decisions.push_back({ReconcileDecision::Action::Keep, task_id,
-                                 "external_completed"});
+            decisions.push_back({Action::Keep, task_id, "external_completed"});
             continue;
         }
         if (link.state == ExternalLinkState::Cancelled) {
-            decisions.push_back({ReconcileDecision::Action::Keep, task_id,
-                                 "user_cancelled"});
+            decisions.push_back({Action::Keep, task_id, "user_cancelled"});
             continue;
         }
         if (link.state == ExternalLinkState::Orphaned) {
-            decisions.push_back({ReconcileDecision::Action::Keep, task_id,
-                                 "already_orphaned"});
+            decisions.push_back({Action::Keep, task_id, "already_orphaned"});
             continue;
         }
         const ExternalTaskObservation observed = probe(link);
@@ -399,8 +388,7 @@ std::vector<ReconcileDecision> ExternalTaskLinkStore::reconcile(
                                     : ExternalLinkState::Orphaned;
                 updated.revision += 1;
                 if (persist(updated)) links_[task_id] = std::move(updated);
-                decisions.push_back({ReconcileDecision::Action::ClearStale, task_id,
-                                     "external_task_missing_before_bind"});
+                decisions.push_back({Action::ClearStale, task_id, "external_task_missing_before_bind"});
                 continue;
             }
             if (observed.completed &&
@@ -410,13 +398,10 @@ std::vector<ReconcileDecision> ExternalTaskLinkStore::reconcile(
                 updated.observed_bytes = observed.bytes;
                 updated.revision += 1;
                 if (persist(updated)) links_[task_id] = std::move(updated);
-                decisions.push_back(
-                    {ReconcileDecision::Action::AdoptExternalCompletion, task_id,
-                     "external_completed_before_bind_writeback"});
+                decisions.push_back({Action::AdoptExternalCompletion, task_id, "external_completed_before_bind_writeback"});
                 continue;
             }
-            decisions.push_back({ReconcileDecision::Action::RebindPending, task_id,
-                                 "pending_external_id_recovered"});
+            decisions.push_back({Action::RebindPending, task_id, "pending_external_id_recovered"});
             continue;
         }
         // Bound
@@ -425,14 +410,12 @@ std::vector<ReconcileDecision> ExternalTaskLinkStore::reconcile(
             updated.state = ExternalLinkState::Orphaned;
             updated.revision += 1;
             if (persist(updated)) links_[task_id] = std::move(updated);
-            decisions.push_back({ReconcileDecision::Action::ClearStale, task_id,
-                                 "external_task_disappeared"});
+            decisions.push_back({Action::ClearStale, task_id, "external_task_disappeared"});
             continue;
         }
         if (observed.completed) {
             if (link.user_intent == ExternalLinkUserIntent::Cancelled) {
-                decisions.push_back({ReconcileDecision::Action::PreserveNewState,
-                                     task_id, "cancelled_ignores_completion"});
+                decisions.push_back({Action::PreserveNewState, task_id, "cancelled_ignores_completion"});
                 continue;
             }
             ExternalTaskLink updated = link;
@@ -440,12 +423,10 @@ std::vector<ReconcileDecision> ExternalTaskLinkStore::reconcile(
             updated.observed_bytes = observed.bytes;
             updated.revision += 1;
             if (persist(updated)) links_[task_id] = std::move(updated);
-            decisions.push_back({ReconcileDecision::Action::AdoptExternalCompletion,
-                                 task_id, "external_completed"});
+            decisions.push_back({Action::AdoptExternalCompletion, task_id, "external_completed"});
             continue;
         }
-        decisions.push_back({ReconcileDecision::Action::Keep, task_id,
-                             "external_task_active"});
+        decisions.push_back({Action::Keep, task_id, "external_task_active"});
     }
     return decisions;
 }

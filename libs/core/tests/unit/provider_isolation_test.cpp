@@ -6,10 +6,12 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -186,6 +188,24 @@ TEST(ProviderIsolationTest, CrashIsDetectedAndProviderRestarted) {
     EXPECT_EQ(host.restart_count(), 1u);
     host.stop();
 }
+
+#if !defined(_WIN32)
+TEST(ProviderIsolationTest, WriteFailureToExitedProviderTriggersRestart) {
+    // A child that execs successfully but exits immediately leaves the pipe
+    // reader closed, so native_write fails before a request can be delivered.
+    falcon::ProviderIpcHost host(test_policy(""));
+    std::string error;
+    ASSERT_TRUE(host.start("/bin/true", {"--provider-child"}, error)) << error;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    const auto failed = host.request(falcon::kIpcPing, "");
+    EXPECT_FALSE(failed.ok);
+    EXPECT_EQ(failed.reason_code, "provider_crashed_restarted");
+    EXPECT_EQ(failed.restart_count, 1u);
+    EXPECT_EQ(host.crash_count(), 1u);
+    host.stop();
+}
+#endif
 
 TEST(ProviderIsolationTest, TimeoutTerminatesAndRestartsProvider) {
     const std::string exe = child_executable();

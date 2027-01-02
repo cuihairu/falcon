@@ -85,6 +85,24 @@ TEST(ConnectsGroupTest, TamperedRemovalIsRejected) {
     EXPECT_TRUE(hub.roster(bob).is_member(alice));
 }
 
+TEST(ConnectsGroupTest, RosterExposesMemberListAndReturnsEmptyForUnknownKey) {
+    const std::vector<connects::DeviceIdentity> ids = {
+        make_identity(), make_identity()};
+    connects::GroupMembershipHub hub(ids);
+    const auto& alice = ids[0].public_key;
+    EXPECT_TRUE(hub.roster(alice).is_member(alice));
+    EXPECT_EQ(hub.roster(alice).members().size(), 2u);
+    EXPECT_EQ(hub.roster(alice).members().front(), alice);
+
+    connects::GroupPublicKey stranger{};
+    stranger.fill(0x7f);
+    const auto& empty = hub.roster(stranger);
+    EXPECT_FALSE(empty.is_local(stranger));
+    EXPECT_FALSE(empty.can_sync(stranger));
+    EXPECT_TRUE(empty.is_member(connects::GroupPublicKey{}));
+    EXPECT_EQ(empty.members().size(), 1u);
+}
+
 TEST(ConnectsGroupTest, ReplayedRemovalRecordIsRejected) {
     const std::vector<connects::DeviceIdentity> ids = {
         make_identity(), make_identity(), make_identity()};

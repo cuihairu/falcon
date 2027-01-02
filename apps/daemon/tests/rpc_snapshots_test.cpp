@@ -606,3 +606,20 @@ TEST(RpcSnapshotsTest, MapsFailedVerificationAndRejectsNonNumericDefensiveFields
              {"downloadSpeed", "0"}});
     EXPECT_FALSE(invalid_counter.has_value());
 }
+
+TEST(RpcSnapshotsTest, AcceptsSignedCountersAndRejectsNegativeValues) {
+    const auto signed_ok = task_state_from_rpc_json(
+        json{{"gid", "0000000000000032"}, {"status", "active"},
+             {"totalLength", 4096}, {"completedLength", 128},
+             {"downloadSpeed", 64}});
+    ASSERT_TRUE(signed_ok.has_value());
+    EXPECT_EQ(signed_ok->total_bytes, std::uint64_t{4096});
+    EXPECT_EQ(signed_ok->completed_bytes, std::uint64_t{128});
+    EXPECT_EQ(signed_ok->download_bytes_per_second, std::uint64_t{64});
+
+    const auto signed_negative = task_state_from_rpc_json(
+        json{{"gid", "0000000000000032"}, {"status", "active"},
+             {"totalLength", -1}, {"completedLength", "0"},
+             {"downloadSpeed", "0"}});
+    EXPECT_FALSE(signed_negative.has_value());
+}

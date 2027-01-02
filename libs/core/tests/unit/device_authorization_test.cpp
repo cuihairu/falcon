@@ -228,6 +228,14 @@ TEST(DeviceAuthorizationTest, UnknownDeviceAndMissingActorRevokeFailures) {
 
     EXPECT_STREQ(device_access_event_kind_name(
                      static_cast<DeviceAccessEventKind>(99)), "unknown");
+    EXPECT_STREQ(device_access_event_kind_name(DeviceAccessEventKind::Registered),
+                 "registered");
+    EXPECT_STREQ(device_access_event_kind_name(DeviceAccessEventKind::Authorized),
+                 "authorized");
+    EXPECT_STREQ(device_access_event_kind_name(DeviceAccessEventKind::Renewed),
+                 "renewed");
+    EXPECT_STREQ(device_access_event_kind_name(DeviceAccessEventKind::Revoked),
+                 "revoked");
 }
 
 } // namespace

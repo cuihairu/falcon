@@ -192,5 +192,11 @@ TEST(TrustProfileTest, DerivedPolicyFiltersOfficialHostsEvenFromMixedProfile) {
     EXPECT_EQ(policy.allowed_hosts.count("mirror.corp.internal"), 1u);
 }
 
+TEST(TrustProfileTest, DeploymentModeNamesIncludeUnknownFallback) {
+    EXPECT_STREQ(deployment_mode_name(DeploymentMode::Hosted), "hosted");
+    EXPECT_STREQ(deployment_mode_name(DeploymentMode::SelfHosted), "self-hosted");
+    EXPECT_STREQ(deployment_mode_name(static_cast<DeploymentMode>(99)), "unknown");
+}
+
 } // namespace
 } // namespace falcon

@@ -978,6 +978,29 @@ TEST(DownloadEngineTest, DetailedBatchMapsCapabilityDenialPerItem) {
     EXPECT_EQ(results[1].status, Status::CapabilityDenied);
 }
 
+// Output reservation failures are mapped per item so one bad output directory
+// does not abort the rest of a detailed batch.
+TEST(DownloadEngineTest, DetailedBatchMapsOutputReservationFailurePerItem) {
+    using Status = falcon::BatchAddStatus;
+    const auto blocker = isolated_output_dir().path / "not-a-directory";
+    {
+        std::ofstream out(blocker, std::ios::binary);
+        out << "occupy";
+    }
+    auto options = isolated_options();
+    options.output_directory = blocker.string();
+    options.create_directory = false;
+
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<TestProtocolHandler>());
+    const auto results = engine.add_tasks_detailed(
+        {"test://example.com/file-1.bin", "test://example.com/file-2.bin"},
+        options);
+    ASSERT_EQ(results.size(), 2u);
+    EXPECT_EQ(results[0].status, Status::FileError);
+    EXPECT_EQ(results[1].status, Status::FileError);
+}
+
 // A legacy callback-style handler can query shared transfer budgets from the
 // engine's IEventListener while a task is running.
 TEST(DownloadEngineTest, TaskListenerExposesTransferBudgetContext) {
