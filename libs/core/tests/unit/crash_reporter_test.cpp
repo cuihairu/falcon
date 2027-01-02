@@ -263,7 +263,12 @@ TEST(CrashReporterTest, PosixReportSerializerSanitizesNameAndWritesFrames) {
     std::string error;
     ASSERT_TRUE(falcon::install_crash_reporter(config, &error)) << error;
 
+    // Report filenames include a second-resolution timestamp and pid; use
+    // distinct sanitized process names so both reports are deterministic.
     falcon::detail::write_posix_crash_report_for_test(SIGABRT);
+    falcon::shutdown_crash_reporter();
+    config.process_name = "falcon/second:name";
+    ASSERT_TRUE(falcon::install_crash_reporter(config, &error)) << error;
     falcon::detail::write_posix_crash_report_for_test(SIGSEGV);
 
     const auto reports = dumps_in(dir);
@@ -275,7 +280,8 @@ TEST(CrashReporterTest, PosixReportSerializerSanitizesNameAndWritesFrames) {
         body << input.rdbuf();
         const std::string text = body.str();
         EXPECT_NE(text.find("\"schema\": \"falcon-posix-crash/1\""), std::string::npos);
-        EXPECT_NE(text.find("\"process\": \"falcon_probe_name\""), std::string::npos);
+        EXPECT_TRUE(text.find("\"process\": \"falcon_probe_name\"") != std::string::npos ||
+                    text.find("\"process\": \"falcon_second_name\"") != std::string::npos);
         EXPECT_NE(text.find("\"frames\": [\"0x"), std::string::npos);
         EXPECT_TRUE(text.find("\"signal_name\": \"SIGABRT\"") != std::string::npos ||
                     text.find("\"signal_name\": \"SIGSEGV\"") != std::string::npos);

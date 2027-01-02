@@ -10,11 +10,14 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
 #  include <windows.h>
 #else
+#  include <cerrno>
+#  include <cstring>
 #  include <unistd.h>
 #endif
 
@@ -434,6 +437,93 @@ TEST(ProviderIsolationTest, ReaderAndHostRejectMalformedResponseFrames) {
     EXPECT_EQ(host.restart_count(), 0u);
     host.stop();
 }
+
+#if !defined(_WIN32)
+// Drive the child IPC loop in-process with redirected stdio so its read/write
+// and malformed-frame branches contribute to the test binary's own coverage.
+TEST(ProviderIsolationTest, ChildLoopHandlesValidAndMalformedFramesInProcess) {
+    const auto root = std::filesystem::temp_directory_path() / "falcon-ipc-direct";
+    std::filesystem::create_directories(root);
+    const std::string allowed = root.string();
+
+    const auto run_child = [&](const std::string& input) {
+        int in[2] = {-1, -1};
+        int out[2] = {-1, -1};
+        EXPECT_EQ(::pipe(in), 0);
+        EXPECT_EQ(::pipe(out), 0);
+        const int saved_in = ::dup(STDIN_FILENO);
+        const int saved_out = ::dup(STDOUT_FILENO);
+        EXPECT_GE(saved_in, 0);
+        EXPECT_GE(saved_out, 0);
+        EXPECT_EQ(::dup2(in[0], STDIN_FILENO), STDIN_FILENO);
+        EXPECT_EQ(::dup2(out[1], STDOUT_FILENO), STDOUT_FILENO);
+        ::close(in[0]);
+        ::close(out[1]);
+
+        std::size_t written = 0;
+        while (written < input.size()) {
+            const ssize_t n = ::write(in[1], input.data() + written, input.size() - written);
+            if (n <= 0) {
+                if (n < 0 && errno == EINTR) continue;
+                break;
+            }
+            written += static_cast<std::size_t>(n);
+        }
+        ::close(in[1]);
+
+        char* argv[] = {const_cast<char*>("child"), const_cast<char*>(allowed.c_str())};
+        const int rc = falcon::run_provider_ipc_child(2, argv);
+
+        std::string output;
+        char buf[1024];
+        for (;;) {
+            const ssize_t n = ::read(out[0], buf, sizeof(buf));
+            if (n <= 0) {
+                if (n < 0 && errno == EINTR) continue;
+                break;
+            }
+            output.append(buf, static_cast<std::size_t>(n));
+        }
+        ::close(out[0]);
+        EXPECT_EQ(::dup2(saved_in, STDIN_FILENO), STDIN_FILENO);
+        EXPECT_EQ(::dup2(saved_out, STDOUT_FILENO), STDOUT_FILENO);
+        ::close(saved_in);
+        ::close(saved_out);
+        return std::make_pair(rc, output);
+    };
+
+    const auto ping = falcon::encode_ipc_frame(1u, falcon::kIpcPing, 3u, "");
+    const auto shutdown = falcon::encode_ipc_frame(1u, falcon::kIpcShutdown, 4u, "");
+    const auto [ok_rc, response] = run_child(ping + shutdown);
+    EXPECT_EQ(ok_rc, 0);
+    std::uint16_t version = 0;
+    std::uint8_t kind = 0;
+    std::uint32_t sequence = 0;
+    std::string payload;
+    ASSERT_TRUE(falcon::decode_ipc_frame(response, version, kind, sequence, payload));
+    EXPECT_EQ(kind, falcon::kIpcPong);
+    EXPECT_EQ(sequence, 3u);
+    EXPECT_EQ(payload, "pong");
+
+    auto bad_crc = ping;
+    bad_crc.back() ^= 0x01;
+    const auto [bad_rc, ignored] = run_child(bad_crc);
+    EXPECT_EQ(bad_rc, 3);
+    EXPECT_TRUE(ignored.empty());
+
+    auto oversized = ping;
+    oversized[12] = static_cast<char>(0x80);
+    oversized[13] = static_cast<char>(0x80);
+    oversized[14] = static_cast<char>(0x08);
+    oversized[15] = 0;
+    const auto [huge_rc, ignored_huge] = run_child(oversized);
+    EXPECT_EQ(huge_rc, 2);
+    EXPECT_TRUE(ignored_huge.empty());
+
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+}
+#endif
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--provider-child") {

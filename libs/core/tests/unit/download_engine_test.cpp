@@ -1,6 +1,7 @@
 // Falcon Download Engine Unit Tests
 
 #include <falcon/download_engine.hpp>
+#include <falcon/capability_query.hpp>
 #include "legacy_test_session.hpp"
 #include <falcon/exceptions.hpp>
 #include <falcon/output_reservation.hpp>
@@ -956,6 +957,82 @@ TEST(DownloadEngineTest, DetailedBatchIsolatesFailuresAndDoesNotRetryDuplicates)
     EXPECT_EQ(results[2].status, Status::Created);
     EXPECT_EQ(results[3].status, Status::FileError);
     EXPECT_EQ(results[4].status, Status::Created);
+}
+
+// CapabilityDeniedException from the policy layer is mapped to a per-item
+// BatchAddStatus without aborting the remaining inputs.
+TEST(DownloadEngineTest, DetailedBatchMapsCapabilityDenialPerItem) {
+    using Status = falcon::BatchAddStatus;
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<TestProtocolHandler>());
+    falcon::InstanceConfigCapabilities build;
+    build.enabled_protocols = {"test"};
+    engine.set_capability_policy(std::make_shared<falcon::CapabilityPolicy>(
+        build, std::set<std::string>{"protocol:test"}, false));
+
+    const auto results = engine.add_tasks_detailed(
+        {"test://example.com/denied", "test://example.com/denied-2"},
+        isolated_options());
+    ASSERT_EQ(results.size(), 2u);
+    EXPECT_EQ(results[0].status, Status::CapabilityDenied);
+    EXPECT_EQ(results[1].status, Status::CapabilityDenied);
+}
+
+// A legacy callback-style handler can query shared transfer budgets from the
+// engine's IEventListener while a task is running.
+TEST(DownloadEngineTest, TaskListenerExposesTransferBudgetContext) {
+    class BudgetQueryHandler final : public falcon::IProtocolHandler,
+                                     public falcon::ITransferSessionProvider {
+    public:
+        std::string protocol_name() const override { return "budget"; }
+        std::vector<std::string> supported_schemes() const override { return {"budget"}; }
+        bool can_handle(const std::string& url) const override {
+            return url.rfind("budget://", 0) == 0;
+        }
+        falcon::FileInfo get_file_info(const std::string& url,
+                                       const falcon::DownloadOptions&) override {
+            falcon::FileInfo info;
+            info.url = url;
+            info.total_size = 4;
+            return info;
+        }
+        std::unique_ptr<falcon::TransferSession> create_session(
+            const falcon::TransferSessionParameters& parameters) override {
+            return falcon::test::make_legacy_test_session(*this, parameters);
+        }
+        void download(falcon::DownloadTask::Ptr task,
+                      falcon::IEventListener* listener) override {
+            ++call_count;
+            if (!task) return;
+            if (listener) {
+                const auto context = listener->query_transfer_budgets(task->id());
+                observed_key = context.task_key;
+                observed_weight = context.flow_weight;
+            }
+            task->mark_started();
+            task->set_status(falcon::TaskStatus::Completed);
+        }
+        void pause(falcon::DownloadTask::Ptr) override {}
+        void resume(falcon::DownloadTask::Ptr, falcon::IEventListener*) override {}
+        void cancel(falcon::DownloadTask::Ptr) override {}
+
+        std::atomic<int> call_count{0};
+        std::string observed_key;
+        std::uint32_t observed_weight = 0;
+    };
+
+    falcon::DownloadEngine engine;
+    auto handler = std::make_unique<BudgetQueryHandler>();
+    auto* raw = handler.get();
+    engine.register_handler(std::move(handler));
+    auto task = engine.add_task("budget://example.com/budget.bin", isolated_options());
+    ASSERT_NE(task, nullptr);
+    engine.start_task(task->id());
+    for (int i = 0; i < 200 && raw->observed_key.empty(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    EXPECT_FALSE(raw->observed_key.empty());
+    EXPECT_GE(raw->observed_weight, 1u);
 }
 
 // 批次 Y：add_tasks 批量添加中单个 URL 抛异常（无 handler / 空 URL）

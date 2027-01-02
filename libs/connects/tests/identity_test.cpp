@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -122,4 +123,56 @@ TEST(ConnectsDevicesTest, DirectoryDeduplicatesAndDoesNotAutoTrust) {
     EXPECT_TRUE(dir.find(key)->trusted);
     EXPECT_TRUE(dir.remove(key));
     EXPECT_EQ(dir.find(key), nullptr);
+}
+
+TEST(ConnectsIdentityTest, UppercaseHexAndUnwritablePathsAreHandled) {
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() /
+        ("falcon_connects_identity_edges_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+
+    // Uppercase hex digits are accepted when loading an existing identity.
+    connects::IdentityLoadResult original;
+    const auto key_path = (dir / "identity.key").string();
+    ASSERT_TRUE(connects::load_or_create_identity(key_path, original));
+    std::ifstream in(key_path);
+    std::string text((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+    in.close();
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '=') {
+            for (std::size_t j = i + 1; j < text.size() && text[j] != '\n'; ++j) {
+                if (text[j] >= 'a' && text[j] <= 'f') {
+                    text[j] = static_cast<char>(text[j] - 'a' + 'A');
+                }
+            }
+        }
+    }
+    std::ofstream out(key_path, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(out.good());
+    out << text;
+    out.close();
+    connects::IdentityLoadResult upper;
+    EXPECT_TRUE(connects::load_or_create_identity(key_path, upper));
+    EXPECT_EQ(upper.note, "loaded existing identity") << text;
+    EXPECT_EQ(upper.identity.public_key, original.identity.public_key);
+    EXPECT_EQ(upper.identity.secret_key, original.identity.secret_key);
+
+    // A directory at the identity path cannot be opened for reading.
+    connects::IdentityLoadResult as_dir;
+    EXPECT_FALSE(connects::load_or_create_identity(dir.string(), as_dir));
+    EXPECT_NE(as_dir.note.find("cannot open identity file"), std::string::npos);
+
+    // A regular file as parent prevents persisting a newly generated identity.
+    const auto blocking = dir / "blocking-file";
+    {
+        std::ofstream blocker(blocking);
+        blocker << "x";
+    }
+    connects::IdentityLoadResult unpersisted;
+    EXPECT_FALSE(connects::load_or_create_identity(
+        (blocking / "nested" / "identity.key").string(), unpersisted));
+    EXPECT_EQ(unpersisted.note, "persist failed: in-memory only");
+
 }
